@@ -20,7 +20,7 @@ The first run downloads about 700 MB of models. After that it works offline. Nee
 
 ## On an Android phone
 
-1. Download **VoiceBox.apk** (about 8 MB) from the [latest release](https://github.com/Ayushgautam78/voice-box/releases/latest) and install it. Android will ask you to allow installs from your browser or file manager.
+1. Download **VoiceBox.apk** (about 10 MB) from the [latest release](https://github.com/Ayushgautam78/voice-box/releases/latest) and install it. Android will ask you to allow installs from your browser or file manager.
 2. Open it and choose the voice packages to download. They download once, continue after a lost connection, and then work offline.
 
 Android 8 or newer, 64-bit ARM. Plan for 6 GB of RAM and about 1.5 GB of free storage.
