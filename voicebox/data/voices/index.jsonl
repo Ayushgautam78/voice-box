@@ -1,0 +1,32 @@
+{"id": "aarav", "name": "Aarav", "about": "Indian English · man", "group": "Indian"}
+{"id": "meera", "name": "Meera", "about": "Indian English · woman", "group": "Indian"}
+{"id": "rohan", "name": "Rohan", "about": "Indian English · man", "group": "Indian"}
+{"id": "vikram", "name": "Vikram", "about": "Indian English · man", "group": "Indian"}
+{"id": "ananya", "name": "Ananya", "about": "Indian English, Marathi · woman", "group": "Indian regions"}
+{"id": "kabir", "name": "Kabir", "about": "Indian English, Marathi · man", "group": "Indian regions"}
+{"id": "riya", "name": "Riya", "about": "Indian, Bengali · woman", "group": "Indian regions"}
+{"id": "simran", "name": "Simran", "about": "Indian, Punjabi · woman", "group": "Indian regions"}
+{"id": "jinal", "name": "Jinal", "about": "Indian, Gujarati · woman", "group": "Indian regions"}
+{"id": "dhruvi", "name": "Dhruvi", "about": "Indian, Gujarati · woman", "group": "Indian regions"}
+{"id": "aditi", "name": "Aditi", "about": "Indian, Hindi speaker · woman", "group": "Indian regions"}
+{"id": "lakshmi", "name": "Lakshmi", "about": "South Indian, Tamil · woman", "group": "South Indian"}
+{"id": "kavya", "name": "Kavya", "about": "South Indian, Telugu · woman", "group": "South Indian"}
+{"id": "divya", "name": "Divya", "about": "South Indian, Telugu · woman", "group": "South Indian"}
+{"id": "sravani", "name": "Sravani", "about": "South Indian, Telugu · woman", "group": "South Indian"}
+{"id": "nandini", "name": "Nandini", "about": "South Indian, Kannada · woman", "group": "South Indian"}
+{"id": "hf_alpha", "name": "Aanya", "about": "Hindi · woman", "group": "Hindi", "hindi": true}
+{"id": "hf_beta", "name": "Ishita", "about": "Hindi · woman, bright", "group": "Hindi", "hindi": true}
+{"id": "hm_omega", "name": "Arjun", "about": "Hindi · man", "group": "Hindi", "hindi": true}
+{"id": "hm_psi", "name": "Dev", "about": "Hindi · man, deep", "group": "Hindi", "hindi": true}
+{"id": "daniel", "name": "Daniel", "about": "American · man", "group": "World"}
+{"id": "emma", "name": "Emma", "about": "American · woman", "group": "World"}
+{"id": "james", "name": "James", "about": "American · man", "group": "World"}
+{"id": "claire", "name": "Claire", "about": "American · woman", "group": "World"}
+{"id": "liam", "name": "Liam", "about": "Canadian · man", "group": "World"}
+{"id": "angus", "name": "Angus", "about": "Scottish · man", "group": "World"}
+{"id": "ethan", "name": "Ethan", "about": "English · man", "group": "World"}
+{"id": "henry", "name": "Henry", "about": "English · man", "group": "World"}
+{"id": "sofia", "name": "Sofia", "about": "English · woman", "group": "World"}
+{"id": "max", "name": "Max", "about": "English · man", "group": "World"}
+{"id": "olivia", "name": "Olivia", "about": "English · woman", "group": "World"}
+{"id": "grace", "name": "Grace", "about": "English · woman", "group": "World"}

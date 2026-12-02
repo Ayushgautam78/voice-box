@@ -1,0 +1,239 @@
+package com.voicelab.nanotest
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.app.ActivityManager
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/** One piece of work. [percent] never goes backwards. */
+class Job(val id: String = "", val tell: (Job) -> Unit = {}) {
+    @Volatile var percent = 0
+        private set
+    @Volatile var stage = "Waiting in line"
+        private set
+    @Volatile var cancelled = false
+    @Volatile var unsure = 0
+
+    fun at(p: Float, s: String) {
+        if (cancelled) throw InterruptedException("Cancelled")
+        percent = maxOf(percent, p.toInt().coerceIn(0, 99)); stage = s; tell(this)
+    }
+}
+
+/** One engine for the whole app: the screen and every API caller take turns through [lock]. */
+object Engine {
+    private val lock = ReentrantLock(true)
+    private var nano: Nano? = null
+    private var bpe: Bpe? = null
+    private var asr: Asr? = null
+    private var hindi: Hindi? = null
+    private var denoiser: Denoiser? = null
+    private val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+    private val conds = LinkedHashMap<String, Nano.Profile>()
+
+    private fun open(ctx: Context): (String, OrtSession.SessionOptions) -> OrtSession = { name, o ->
+        val f = Packs.file(ctx, name)
+        check(f.exists()) { "A voice package is missing. Install it from Settings, Packages." }
+        OrtEnvironment.getEnvironment().createSession(f.path, o)
+    }
+
+    private fun freeNano() { nano?.close(); nano = null }
+    private fun freeAsr() { asr?.close(); asr = null }
+    private fun freeHindi() { hindi?.close(); hindi = null }
+    fun free() = lock.withLock { freeNano(); freeAsr(); freeHindi(); denoiser?.close(); denoiser = null; conds.clear() }
+    fun forget(id: String) = lock.withLock { conds.remove(id) }
+
+    private fun lowMemory(ctx: Context): Boolean {
+        val mi = ActivityManager.MemoryInfo()
+        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
+        return mi.totalMem < 7_000_000_000L // below an "8 GB" phone: never hold two halves of the engine at once
+    }
+
+    private val TAG = Regex("\\[[a-z ]+]")
+    private val TAG_ONLY = Regex("(\\[[a-z ]+]\\s*)+")
+    private val DEVANAGARI = Regex("[\\u0900-\\u097F]")
+    private val OTHER_INDIC = Regex("[\\u0980-\\u0DFF]")
+
+    /** Split at sentence ends (a sentence is never cut unless it alone is over 220 characters, then at a comma or space).
+     *  Short pieces keep every word and one steady accent; very short ones are merged because the model rushes them. */
+    fun chunks(text: String, max: Int = 160): List<String> {
+        val pieces = text.trim().split(Regex("(?<=[.!?।])\\s+|\\n+")).map { it.trim() }.filter { it.isNotEmpty() }.flatMap { s ->
+            val out = ArrayList<String>()
+            var rest = s
+            while (rest.length > 220) {
+                val cut = rest.lastIndexOf(", ", 180).takeIf { it > 60 }?.plus(1) ?: rest.lastIndexOf(' ', 180).takeIf { it > 0 } ?: 180
+                out.add(rest.substring(0, cut).trim()); rest = rest.substring(cut).trim()
+            }
+            out + rest
+        }
+        val out = ArrayList<String>()
+        for (p in pieces) {
+            val last = out.lastOrNull()
+            if (last != null && (TAG_ONLY.matches(p) || last.length + 1 + p.length <= max)) out[out.size - 1] = "$last $p" else out.add(p)
+        }
+        return out
+    }
+
+    /** Why this voice cannot read this text, or null when it can. */
+    fun problem(v: Voice, text: String): String? = when {
+        text.isBlank() -> "Type something first."
+        OTHER_INDIC.containsMatchIn(text) -> "Only English and Hindi can be spoken for now."
+        v.hindi && !DEVANAGARI.containsMatchIn(text) -> "${v.name} reads Hindi script. Write in हिन्दी, or choose an English voice."
+        v.hindi && Regex("[A-Za-z]").containsMatchIn(text.replace(TAG, "")) -> "${v.name} reads Hindi script only. Write English words in Hindi letters too."
+        !v.hindi && DEVANAGARI.containsMatchIn(text) -> "${v.name} reads English. For हिन्दी, choose a Hindi voice."
+        !v.hindi && Asr.words(text).isEmpty() -> "There are no words to say."
+        else -> null
+    }
+
+    /** Packages this voice needs. */
+    fun needs(v: Voice) = if (v.hindi) listOf("hindi") else listOf("core")
+
+    /** The untouched speech; run [finish] on it for noise removal and tone. */
+    fun speak(ctx: Context, store: Store, v: Voice, text: String, expression: String, job: Job): FloatArray = lock.withLock {
+        problem(v, text)?.let { throw IllegalArgumentException(it) }
+        job.at(1f, "Getting ready")
+        val wavs = if (v.hindi) speakHindi(ctx, v, text, job) else speakEnglish(ctx, store, v, text, expression, job)
+        val gap = Nano.SR * store.pauseMs / 1000
+        val all = FloatArray(wavs.sumOf { it.size } + gap * (wavs.size - 1))
+        var at = 0
+        for (w in wavs) { w.copyInto(all, at); at += w.size + gap }
+        all
+    }
+
+    private fun speakHindi(ctx: Context, v: Voice, text: String, job: Job): List<FloatArray> {
+        if (lowMemory(ctx)) { freeNano(); freeAsr() }
+        val h = hindi ?: Hindi(open(ctx), { Packs.file(ctx, it).readBytes() }, threads).also { hindi = it }
+        val style = ByteBuffer.wrap(Packs.file(ctx, "${v.id}.bin").readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { b -> FloatArray(b.remaining()).also { b.get(it) } }
+        val parts = chunks(text.replace(TAG, " "))
+        return parts.mapIndexed { i, p -> job.at(5 + 80f * i / parts.size, "Speaking"); h.speak(p, style) }
+    }
+
+    private fun profile(ctx: Context, store: Store, v: Voice, n: Nano): Nano.Profile {
+        conds[v.id]?.let { return it }
+        val p = if (!v.builtIn) n.loadProfile { File(store.dir(v.id), it).readBytes() } else {
+            val b = ByteBuffer.wrap(store.asset(v)).order(ByteOrder.LITTLE_ENDIAN)
+            check(b.int == 0x31564256) { "Damaged voice file" } // "VBV1"
+            val nT = b.int
+            val nP = b.int
+            val nF = b.int
+            val spk = FloatArray(256) { b.float }
+            val xv = FloatArray(192) { b.float }
+            val t3 = LongArray(nT) { b.short.toLong() }
+            val prompt = LongArray(nP) { b.short.toLong() }
+            val feat = FloatArray(nF * 80) { half(b.short.toInt()) }
+            Nano.Profile(condition(ctx, spk, t3), prompt, feat, nF, xv)
+        }
+        if (conds.size >= 4) conds.remove(conds.keys.first())
+        conds[v.id] = p
+        return p
+    }
+
+    private fun condition(ctx: Context, spk: FloatArray, t3: LongArray): FloatArray {
+        val env = OrtEnvironment.getEnvironment()
+        OrtSession.SessionOptions().use { o -> open(ctx)("t3_cond.fp16.onnx", o).use { s ->
+            OnnxTensor.createTensor(env, FloatBuffer.wrap(spk), longArrayOf(1, 256)).use { a ->
+                OnnxTensor.createTensor(env, LongBuffer.wrap(t3), longArrayOf(1, t3.size.toLong())).use { p ->
+                    s.run(mapOf("speaker_emb" to a, "prompt_tokens" to p)).use { r -> return (r[0] as OnnxTensor).floatBuffer.let { f -> FloatArray(f.remaining()).also { f.get(it) } } }
+                }
+            }
+        } }
+    }
+
+    /** IEEE half -> float. */
+    fun half(h: Int): Float {
+        val s = if (h and 0x8000 != 0) -1f else 1f
+        val e = (h shr 10) and 0x1f
+        val m = h and 0x3ff
+        return when (e) {
+            0 -> s * m * 5.9604645E-8f
+            31 -> if (m == 0) s * Float.POSITIVE_INFINITY else Float.NaN
+            else -> s * Math.scalb(1f + m / 1024f, e - 15)
+        }
+    }
+
+    private fun speakEnglish(ctx: Context, store: Store, v: Voice, text: String, expression: String, job: Job): List<FloatArray> {
+        val low = lowMemory(ctx)
+        if (low) freeHindi()
+        val n = nano ?: Nano(open(ctx), threads, Assets.lines(ctx, "silent_tokens.txt")[0].split(" ").map { it.toInt() }.toSet()).also { nano = it }
+        val b = bpe ?: Bpe(Assets.lines(ctx, "bpe_vocab.txt"), Assets.lines(ctx, "bpe_merges.txt")).also { bpe = it }
+        val prof = profile(ctx, store, v, n)
+        val temp = if (store.mode == 0) 0.75 else 0.85 // below ~0.7 the model can stall in a pause and drop words (measured)
+        val parts = chunks(text)
+        // a mood colours every sentence group; a sound only opens the speech
+        val lines = parts.mapIndexed { i, p ->
+            if (expression.isEmpty() || p.startsWith("[") || (i > 0 && expression !in Expressions.MOODS)) p else "$expression $p"
+        }
+        val best = arrayOfNulls<FloatArray>(parts.size)
+        val errs = IntArray(parts.size) { Int.MAX_VALUE }
+        val check = store.check && Packs.has(ctx, "check")
+        for (round in 0 until if (check) 3 else 1) {
+            val todo = parts.indices.filter { errs[it] > 0 }
+            if (todo.isEmpty()) break
+            // the first pass fills 3-78%; re-takes share 78-90%
+            val from = if (round == 0) 3f else 72f + 6 * round
+            val span = if (round == 0) 75f else 6f
+            fun at(start: Float, width: Float, k: Int, inner: Float, s: String) =
+                job.at(from + span * (start + width * (k + inner) / todo.size), (if (round > 0) "Fixing: " else "") + s)
+            if (low) { n.freeVoc(); freeAsr() }
+            val toks = todo.mapIndexed { k, i ->
+                val ids = b.encode(Bpe.puncNorm(lines[i])).map { it.toLong() }.toLongArray()
+                n.tokens(ids, prof, 7L + i + 100L * round, temp, 0.95, if (check) 1 else 3) { made ->
+                    at(0f, 0.6f, k, (made / (9f * ids.size)).coerceAtMost(0.97f), "Reading your words")
+                    false
+                }
+            }
+            if (low) n.freeLm()
+            val takes = todo.mapIndexed { k, i -> at(0.6f, 0.25f, k, 0f, "Shaping the voice"); n.render(toks[k], prof, 7L + i) }
+            if (!check) { todo.forEachIndexed { k, i -> best[i] = takes[k] }; break }
+            if (low) n.freeVoc()
+            val ear = asr ?: Asr(open(ctx), Assets.lines(ctx, "bpe_vocab.txt"), threads).also { asr = it }
+            todo.forEachIndexed { k, i ->
+                at(0.85f, 0.15f, k, 0f, "Listening for mistakes")
+                val e = Asr.errors(lines[i], ear.transcribe(takes[k]))
+                if (e < errs[i]) { errs[i] = e; best[i] = takes[k] }
+            }
+        }
+        if (low) freeAsr()
+        job.unsure = errs.count { it in 1 until Int.MAX_VALUE }
+        return best.map { it!! }
+    }
+
+    /** Noise removal and tone. Cheap enough to re-run when a slider moves. */
+    fun finish(ctx: Context, raw: FloatArray, t: Tone, job: Job): FloatArray = lock.withLock {
+        val d = if (t.noise > 0 && Packs.file(ctx, "denoise.onnx").exists()) denoiser ?: Denoiser(open(ctx), threads).also { denoiser = it } else null
+        Sound.finish(raw, Nano.SR, t, d) { job.at(90 + 9 * it, "Removing noise") }
+    }
+
+    fun clone(ctx: Context, store: Store, uri: Uri, id: String, job: Job) = lock.withLock {
+        job.at(5f, "Reading the sample")
+        freeNano(); freeAsr(); freeHindi() // never hold the speaking and cloning engines at once
+        val (audio, sr) = Dsp.decode(ctx, uri)
+        val x24 = Dsp.resample(audio, sr, 24000).let { it.copyOf(minOf(it.size, 45 * 24000)) }
+        val d = denoiser ?: Denoiser(open(ctx), threads).also { denoiser = it }
+        val clean = d.clean(x24, 1f) { job.at(10 + 40 * it, "Cleaning the sample") }
+        val tmp = File(ctx.cacheDir, "clone_tmp").apply { deleteRecursively() }
+        job.at(52f, "Opening the cloning engine")
+        Cloner(open(ctx)).use { job.at(65f, "Learning the voice"); it.clone(clean, 24000, tmp) }
+        job.at(95f, "Saving")
+        store.dir(id).parentFile!!.mkdirs()
+        check(tmp.renameTo(store.dir(id))) { "Could not save the voice." } // a failed clone never leaves a broken voice
+    }
+
+    fun wav(x: FloatArray): ByteArray {
+        val b = ByteBuffer.allocate(44 + x.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + x.size * 2).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(Nano.SR).putInt(Nano.SR * 2).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(x.size * 2)
+        for (v in x) b.putShort((v.coerceIn(-1f, 1f) * 32767).toInt().toShort())
+        return b.array()
+    }
+}
