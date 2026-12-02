@@ -1,3 +1,5 @@
+<img src="logo.svg" width="96" alt="">
+
 # Voice Box
 
 Text to speech and voice cloning that runs on your own phone or computer. No account, no subscription, no cloud. Made by Ayush.

@@ -133,7 +133,7 @@ class MainActivity : Activity() {
             addView(mark, LinearLayout.LayoutParams(dp(128f), dp(128f)).apply { bottomMargin = dp(26f) })
             addView(mask, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)); addView(mask2, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6f) })
         }
-        val over = FrameLayout(this).apply { setBackgroundColor(Ui.WHITE); isClickable = true; contentDescription = "Voice Box, made by Ayush"; addView(box, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        val over = FrameLayout(this).apply { setBackgroundColor(Ui.WHITE); elevation = dp(24f).toFloat(); isClickable = true; contentDescription = "Voice Box, made by Ayush"; addView(box, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         root.addView(over)
         fun leave() { if (over.parent != null) over.animate().alpha(0f).setDuration(320).withEndAction { root.removeView(over) }.start() }
         over.setOnClickListener { leave() }
@@ -1059,7 +1059,7 @@ class MainActivity : Activity() {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(Ui.text(context, if (on) "API is on" else "API is off", 20f, ink, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(Toggle(context).apply {
+                addView(Toggle(context, if (on) Ui.ACCENT else Ui.BLACK).apply {
                     isChecked = on; contentDescription = "Turn the API on or off"
                     setOnCheckedChangeListener { _, v ->
                         val i = Intent(context, ApiService::class.java)

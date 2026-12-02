@@ -19,7 +19,6 @@ object Ease {
     /** False when the person turned animations off in Android settings. */
     val on get() = ValueAnimator.areAnimatorsEnabled()
     /** Length of each bar of the mark, left to right: together they draw a V. */
-    val V = floatArrayOf(0.44f, 0.70f, 1f, 0.70f, 0.44f)
 }
 
 /** A view that redraws every frame only while it is on screen and [live]. */
@@ -43,7 +42,7 @@ abstract class LiveView(ctx: Context) : View(ctx) {
     override fun onVisibilityAggregated(v: Boolean) { super.onVisibilityAggregated(v); if (v) invalidate() }
 }
 
-/** The mark: a rounded box holding a V of sound bars. [grow] 0..1 draws it in; [talk] 0..1 makes the bars speak. */
+/** The mark: a box with a face whose mouth is sound bars. [grow] 0..1 draws it in; [talk] 0..1 makes the mouth speak. */
 class Mark(ctx: Context) : LiveView(ctx) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
@@ -61,19 +60,24 @@ class Mark(ctx: Context) : LiveView(ctx) {
         val half = s / 2 * (0.6f + 0.4f * box)
         ink.alpha = (255 * box).toInt()
         r.set(ox + s / 2 - half, oy + s / 2 - half, ox + s / 2 + half, oy + s / 2 + half)
-        c.drawRoundRect(r, half * 0.52f, half * 0.52f, ink)
+        c.drawRoundRect(r, half * 0.46f, half * 0.46f, ink)
         ink.color = Ui.WHITE
-        val w = s * 0.078f; val step = s * 0.128f; val top = oy + s * 0.25f; val full = s * 0.50f
+        val u = s / 100f
+        val eye = ((grow - 0.2f) / 0.35f).coerceIn(0f, 1f)
+        for (x in floatArrayOf(35f, 65f)) c.drawCircle(ox + x * u, oy + 37 * u, 7 * u * eye, ink)
+        val w = 7.5f * u
         for (i in 0 until 5) {
             val p = ((grow - 0.25f - i * 0.08f) / 0.42f).coerceIn(0f, 1f)
             val e = 1 - (1 - p) * (1 - p) * (1 - p)
-            val move = 1 + talk * 0.28f * sin(time * 7f - i * 0.9f)
-            val len = (full * Ease.V[i] * e * move).coerceIn(if (p > 0) w else 0f, full * 1.08f)
-            val x = ox + s / 2 + (i - 2) * step
+            val move = 1 + talk * 0.3f * sin(time * 7f - i * 0.9f)
+            val len = (MOUTH[i] * u * e * move).coerceIn(if (p > 0) w else 0f, 30 * u)
+            val x = ox + (26 + 12 * i) * u; val top = oy + 55.8f * u
             r.set(x - w / 2, top, x + w / 2, top + len)
             if (len > 0) c.drawRoundRect(r, w / 2, w / 2, ink)
         }
     }
+
+    private companion object { val MOUTH = floatArrayOf(9f, 18f, 24f, 18f, 9f) }
 }
 
 /** Shows real progress in one of several styles. The number eases toward the true percent and never passes it. */

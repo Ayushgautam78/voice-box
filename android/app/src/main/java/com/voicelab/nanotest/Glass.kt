@@ -176,7 +176,7 @@ class Track(ctx: Context, private val fill: Int) : SeekBar(ctx) {
 }
 
 @SuppressLint("AppCompatCustomView", "UseSwitchCompatOrMaterialCode")
-class Toggle(ctx: Context) : Switch(ctx) {
+class Toggle(ctx: Context, private val track: Int = Ui.BLACK) : Switch(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private var at = -1f
 
@@ -188,7 +188,7 @@ class Toggle(ctx: Context) : Switch(ctx) {
         val want = if (isChecked) 1f else 0f
         at = if (at < 0 || !Ease.on) want else at + (want - at) * 0.3f
         val h = Ui.dp(context, 28f); val y = (height - h) / 2; val r = h / 2
-        p.color = if (isChecked) Ui.BLACK else 0xFFB9B9B9.toInt()
+        p.color = if (isChecked) track else 0xFFB9B9B9.toInt()
         c.drawRoundRect(0f, y, width.toFloat(), y + h, r, r, p)
         p.color = Color.WHITE
         c.drawCircle(r + (width - h) * at, height / 2f, r - Ui.dp(context, 3.5f), p)
