@@ -14,7 +14,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent.parent))
 os.environ["VOICEBOX_HOME"] = tempfile.mkdtemp()
 from voicebox import Problem, Tone, VoiceBox, audio, packs, server  # noqa: E402
-from voicebox.engine import chunks  # noqa: E402
+from voicebox.engine import Natural, chunks  # noqa: E402
 from voicebox.words import errors  # noqa: E402
 
 
@@ -29,6 +29,13 @@ def test_words():
 def test_chunks_keep_every_word():
     t = "One two. Three four! " + "word " * 120 + "end. [laugh] Last one?"
     assert " ".join(chunks(t)).split() == t.split() and all(len(c) <= 240 for c in chunks(t))
+
+
+def test_natural_pacing():
+    assert Natural.pause("Really?", 40) > Natural.pause("Stop.", 40) and Natural.pause("word " * 30 + ".", 40) > Natural.pause("Stop.", 40)
+    assert Natural.pause("Hi.", 100) > Natural.pause("Hi.", 0) and Natural.speed(0) == 1 > Natural.speed(100) > 0.8
+    t = "A short one. " * 30
+    assert " ".join(chunks(t, Natural.CHUNK)).split() == t.split()
 
 
 def test_sound():
@@ -109,7 +116,7 @@ def test_server_access():
     assert call(p, "POST", "/v1/speech", {"text": "hi"})[1][:4] == b"RIFF"
     assert call(p, "GET", "/v1/voices", Origin="https://evil.example")[0] == 403
     assert call(p, "GET", "/v1/voices", Host="evil.example")[0] == 403
-    assert call(p, "POST", "/v1/speech", {"text": "hi", "speed": "x"})[0] == 400 and call(p, "POST", "/v1/speech", [1])[0] == 400
+    assert call(p, "POST", "/v1/speech", {"text": "hi", "speed": "x"})[0] == 400 and call(p, "POST", "/v1/speech", {"text": "hi", "style": "x"})[0] == 400 and call(p, "POST", "/v1/speech", {"text": "hi", "style": "natural", "calm": 300})[0] == 400 and call(p, "POST", "/v1/speech", [1])[0] == 400
     assert call(p, "POST", "/v1/speech", {"text": "नमस्ते"})[0] == 422
     open_ = server.ThreadingHTTPServer(("127.0.0.1", 0), server.handler(server.App(Fake(quiet=True), True)))
     threading.Thread(target=open_.serve_forever, daemon=True).start()

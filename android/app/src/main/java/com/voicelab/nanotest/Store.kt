@@ -8,7 +8,7 @@ import java.nio.ByteOrder
 
 /** A voice: built-in ones live in the APK, cloned ones in private storage. Edits are kept in meta/<id>.json for both. */
 class Voice(val id: String, val builtIn: Boolean, val hindi: Boolean, val name: String, val about: String,
-            val expression: String, val glyph: String, val photo: File?, val group: String, val fav: Boolean)
+            val expression: String, val glyph: String, val photo: Any?, val group: String, val fav: Boolean, val color: Int)
 
 class Store(private val ctx: Context) {
     private val clones = File(ctx.filesDir, "profiles") // same folder as earlier versions, so voices cloned there still work
@@ -21,12 +21,14 @@ class Store(private val ctx: Context) {
 
     /** 0 = steady, 1 = expressive */
     var mode: Int get() = int("mode", 0); set(v) = put("mode", v)
+    /** Talk instead of read, with the larger engine. */
+    var natural: Boolean get() = prefs.getBoolean("natural", false); set(v) = put("natural", v)
+    var calm: Int get() = int("calm", 40); set(v) = put("calm", v)
     var pauseMs: Int get() = int("pause", 180); set(v) = put("pause", v)
     var check: Boolean get() = flag("check"); set(v) = put("check", v)
     var autoplay: Boolean get() = flag("autoplay"); set(v) = put("autoplay", v)
     var haptics: Boolean get() = flag("haptics"); set(v) = put("haptics", v)
-    var game: Boolean get() = flag("game"); set(v) = put("game", v)
-    var best: Int get() = int("best", 0); set(v) = put("best", v)
+    var bestGoals: Int get() = int("best_goals", 0); set(v) = put("best_goals", v)
     var activeId: String get() = prefs.getString("active", "aarav")!!; set(v) = prefs.edit().putString("active", v).apply()
     var tone: Tone
         get() = Tone(int("t_noise", 70), int("t_clarity", 35), int("t_bass", 0), int("t_bright", 20), int("t_speed", 100), int("t_loud", -16))
@@ -40,7 +42,8 @@ class Store(private val ctx: Context) {
         val e = edits(id)
         fun s(k: String, def: String) = if (e.has(k)) e.getString(k) else d.optString(k, def)
         return Voice(id, builtIn, d.optBoolean("hindi"), s("name", id), s("about", if (builtIn) "" else "Cloned voice"), s("expression", ""), s("glyph", ""),
-            File(meta, "$id.jpg").takeIf { it.exists() }, if (builtIn) d.optString("group", "World") else "Yours", id in favs())
+            File(meta, "$id.jpg").takeIf { it.exists() } ?: "avatars/$id.webp".takeIf { builtIn }, if (builtIn) d.optString("group", "World") else "Yours", id in favs(),
+            d.optString("color").takeIf { it.isNotEmpty() }?.let { android.graphics.Color.parseColor(it) } ?: Tint.of(id))
     }
 
     private fun favs(): Set<String> = prefs.getStringSet("favs", emptySet())!!
@@ -63,6 +66,9 @@ class Store(private val ctx: Context) {
         File(meta, "${v.id}.json").delete(); photoFile(v.id).delete()
         if (!v.builtIn) { dir(v.id).deleteRecursively(); if (activeId == v.id) activeId = "aarav" }
     }
+
+    /** Voices cloned before the Natural engine existed kept only what the first engine needs. */
+    fun canTalk(v: Voice) = !v.hindi && (v.builtIn || File(dir(v.id), "t3_tokens.i64").exists())
 
     fun asset(v: Voice) = Assets.bytes(ctx, "voices/${v.id}/voice.bin")
 

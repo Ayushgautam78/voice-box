@@ -87,6 +87,11 @@ class App:
             tone = Tone(**{k: (float if k == "speed" else int)(body[k]) for k in ("noise", "clarity", "bass", "bright", "speed", "loudness") if k in body})
         except (TypeError, ValueError) as e:
             raise HttpError(400, str(e))
+        style, calm = body.get("style", "standard"), body.get("calm", 40)
+        if style not in ("standard", "natural"):
+            raise HttpError(400, '"style" must be natural or standard')
+        if isinstance(calm, bool) or not isinstance(calm, (int, float)) or not 0 <= calm <= 100:
+            raise HttpError(400, '"calm" must be from 0 to 100')
         with self.lock:
             if self.waiting >= MAX_WAITING:
                 raise HttpError(429, f"Busy: {MAX_WAITING} requests are already waiting. Try again shortly")
@@ -103,7 +108,7 @@ class App:
             import soundfile as sf
             try:
                 with self.turn:
-                    w = self.vb.speak(text, v["id"], ex, tone, progress=job.tell)
+                    w = self.vb.speak(text, v["id"], ex, tone, progress=job.tell, natural=style == "natural", calm=calm)
                 b = io.BytesIO()
                 sf.write(b, w, 24000, format="WAV", subtype="PCM_16")
                 job.wav = b.getvalue()

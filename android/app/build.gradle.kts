@@ -10,8 +10,8 @@ android {
         applicationId = "com.ayush.voicebox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 5
+        versionName = "5.0"
     }
     // Models, tokenizer and the built-in voice ship inside the APK (written by export_android.py / export_default_voice.py).
     sourceSets["main"].assets.srcDirs("../assets")
@@ -28,7 +28,7 @@ android {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.2")
     implementation("androidx.core:core:1.13.1") // FileProvider, to share generated audio
     testImplementation("junit:junit:4.13.2")
 }

@@ -32,6 +32,8 @@ The last line printed on standard output is the full path of the WAV file. Progr
 | Delete a cloned voice | `voicebox delete my_...` |
 | Local web API | `voicebox serve` (this computer) or `voicebox serve --host 0.0.0.0` (other devices, with a key) |
 
+Two ways to speak English: the standard engine reads clearly; **`--natural`** talks like a person, with real pauses, and is the better choice for voiceovers, stories and conversation. It downloads a further 473 MB once and takes longer. `--calm 0..100` (default 40) sets how slow and composed it is.
+
 Options for `say`: `--expression` (surprised, sarcastic, dramatic, laugh, chuckle, sigh, gasp), `--noise 0..100`, `--clarity 0..100`, `--bass -100..100`, `--bright -100..100`, `--speed 0.6..1.6`, `--loudness -28..-10`, `--no-check` (faster, less accurate).
 
 Sounds can be written inside English text: `[laugh] [chuckle] [sigh] [gasp] [cough] [clear throat] [sniff] [groan] [shush]`.
@@ -55,4 +57,4 @@ sf.write("out.wav", vb.speak("Hello there.", "ananya", tone=Tone(noise=80)), 240
 
 ## Web API
 
-`GET /v1/voices` · `POST /v1/speech` `{"text", "voice", "expression"?, "speed"?, "noise"?...}` returns a WAV · `POST /v1/jobs`, then `GET /v1/jobs/ID` (percent) and `GET /v1/jobs/ID/audio` · `POST /v1/audio/speech` follows the OpenAI shape with `response_format: "wav"`. The phone app serves the same addresses on port 8808. Other devices send `Authorization: Bearer vb_...` (`voicebox key` makes one).
+`GET /v1/voices` · `POST /v1/speech` `{"text", "voice", "expression"?, "speed"?, "noise"?, "style"?: "natural", "calm"?...}` returns a WAV · `POST /v1/jobs`, then `GET /v1/jobs/ID` (percent) and `GET /v1/jobs/ID/audio` · `POST /v1/audio/speech` follows the OpenAI shape with `response_format: "wav"`. The phone app serves the same addresses on port 8808. Other devices send `Authorization: Bearer vb_...` (`voicebox key` makes one).

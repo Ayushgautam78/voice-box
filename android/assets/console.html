@@ -7,9 +7,10 @@ textarea{min-height:130px;resize:vertical}button{background:#0a0a0a;color:#fff;b
 button:disabled{opacity:.4}:focus-visible{outline:3px solid #0a0a0a;outline-offset:2px}::selection{background:#0a0a0a;color:#fff}
 .bar{height:10px;border-radius:5px;background:#ececec;margin-top:20px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#0a0a0a;transition:width .3s}
 p{color:#5f5f5f}audio{width:100%;margin-top:18px}a{color:inherit}
-</style><main><h1>Voice Box</h1><p>Speak with the voices on this phone. Your key stays in this browser tab.</p>
+</style><main><h1>Voice Box</h1>
 <label for="k">API key</label><input id="k" type="password" autocomplete="off" placeholder="vb_…">
 <label for="v">Voice</label><select id="v"><option value="">Enter your key first</option></select>
+<label for="y">Delivery</label><select id="y"><option value="">Phone setting</option><option value="standard">Reading</option><option value="natural">Natural talking</option></select>
 <label for="t">Text</label><textarea id="t" maxlength="5000">Hello from Voice Box.</textarea>
 <button id="b">Speak</button><div class="bar" role="progressbar" aria-label="Progress"><i id="i"></i></div><p id="s" aria-live="polite"></p><audio id="a" controls hidden></audio><p id="d"></p></main>
 <script>
@@ -18,7 +19,7 @@ async function get(u,o={}){const r=await fetch(u,{headers:H(),...o});if(!r.ok){l
 async function voices(){try{const j=await(await get('/v1/voices')).json();$('v').replaceChildren(...j.voices.map(v=>new Option(v.name+' · '+v.about,v.id)));$('s').textContent=''}catch(e){$('s').textContent=e.message}}
 $('k').onchange=voices;
 $('b').onclick=async()=>{$('b').disabled=true;$('a').hidden=true;$('d').textContent='';try{
-let j=await(await get('/v1/jobs',{method:'POST',body:JSON.stringify({text:$('t').value,voice:$('v').value})})).json();
+let j=await(await get('/v1/jobs',{method:'POST',body:JSON.stringify({text:$('t').value,voice:$('v').value,...($('y').value&&{style:$('y').value})})})).json();
 while(j.status==='working'){$('i').style.width=j.percent+'%';$('s').textContent=j.stage+' '+j.percent+'%';await new Promise(r=>setTimeout(r,500));j=await(await get('/v1/jobs/'+j.id)).json()}
 if(j.status!=='done')throw Error(j.error);const u=URL.createObjectURL(await(await get('/v1/jobs/'+j.id+'/audio')).blob());
 $('i').style.width='100%';$('s').textContent='Ready';$('a').src=u;$('a').hidden=false;const l=document.createElement('a');l.href=u;l.download='voicebox.wav';l.textContent='Download WAV';$('d').replaceChildren(l);$('a').play().catch(()=>{})

@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "voice-box-local"
-version = "1.0.0"
+version = "1.1.0"
 description = "Text to speech and voice cloning on your own computer, from the command line, Python or a local web API"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY.md"]
-dependencies = ["numpy>=1.24", "onnxruntime>=1.18", "soundfile>=0.12", "tokenizers>=0.19"]
+dependencies = ["numpy>=1.24", "onnxruntime>=1.22", "soundfile>=0.12", "tokenizers>=0.19"]
 
 [project.scripts]
 voicebox = "voicebox.cli:main"

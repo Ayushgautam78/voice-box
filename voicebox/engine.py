@@ -7,6 +7,7 @@ import re
 import struct
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -36,6 +37,21 @@ def punc_norm(text: str) -> str:
         text = text.replace(a, b)
     text = text.rstrip(" ")
     return text if text.endswith((".", "!", "?", "-", ",")) else text + "."
+
+
+class Natural:
+    """The larger talking engine (Chatterbox Turbo, 8-bit). Sentences are spoken in groups, with real pauses between them."""
+    CHUNK, MAX_PAUSE, TEMPERATURE = 220, 20, 0.9
+
+    @staticmethod
+    def pause(line: str, calm: int) -> float:
+        """Seconds after a group: people stop longer after a long thought or a question."""
+        base = {"?": 0.55, "!": 0.4}.get(line.rstrip()[-1:], 0.42 + 0.25 * (len(line) > 90))
+        return base * (0.8 + 0.7 * calm / 100)
+
+    @staticmethod
+    def speed(calm: int) -> float:
+        return 1 - 0.12 * calm / 100
 
 
 def chunks(text: str, limit: int = 160) -> list[str]:
@@ -132,7 +148,7 @@ class VoiceBox:
             raise Problem(f'No voice called "{name}". Run: voicebox voices')
         return v
 
-    def _voice_bin(self, v: dict) -> dict:
+    def _voice_bin(self, v: dict, natural: bool = False) -> dict:
         p = (packs.home() / "voices" if v.get("group") == "Yours" else packs.DATA / "voices") / v["id"] / "voice.bin"
         b = p.read_bytes()
         if b[:4] != b"VBV1":
@@ -146,7 +162,11 @@ class VoiceBox:
             at += a.nbytes
             return a
         spk, xv, t3, pt, ft = take("<f4", 256), take("<f4", 192), take("<i2", nt), take("<i2", np_), take("<f2", nf * 80)
-        cond = self._run("t3_cond.fp16.onnx", "core", speaker_emb=spk[None].astype(np.float32), prompt_tokens=t3[None].astype(np.int64))[0]
+        spk, t3 = spk[None].astype(np.float32), t3[None].astype(np.int64)
+        if natural:
+            cond = self._run("nat_cond.fp16.onnx", "natural", speaker_emb=spk, prompt_tokens=t3)[0]
+        else:
+            cond = self._run("t3_cond.fp16.onnx", "core", speaker_emb=spk, prompt_tokens=t3)[0]
         return {"cond": cond, "prompt": pt[None].astype(np.int64), "feat": ft.reshape(1, nf, 80).astype(np.float32), "xv": xv[None].astype(np.float32)}
 
     def clone(self, path: str, name: str) -> dict:
@@ -205,19 +225,20 @@ class VoiceBox:
             return "There are no words to say."
         return None
 
-    def _tokens(self, ids, cond, rng, temperature, tell):
-        emb = lambda kind, a: self._run(f"t3_embed_{kind}.onnx", "core", ids=np.array(a, np.int64))[0]
+    def _tokens(self, ids, cond, rng, temperature, tell, natural=False):
+        pre, pid, step, layers, heads, limit = ("nat", "natural", "nat_step.q8.onnx", 24, 16, Natural.MAX_PAUSE) if natural else ("t3", "core", "t3_step.fp16.onnx", 12, 12, MAX_PAUSE)
+        emb = lambda kind, a: self._run(f"{pre}_embed_{kind}.onnx", pid, ids=np.array(a, np.int64))[0]
         if "silent" not in self._s:
             self._s["silent"] = np.array((packs.DATA / "silent_tokens.txt").read_text().split(), int)
         silent = self._s["silent"]
         sset = set(silent.tolist())
         x = np.concatenate([cond, emb("text", [ids]), emb("speech", [[START]])], 1).astype(np.float32)
-        pk = pv = np.zeros((12, 1, 12, 0, 64), np.float32)
+        pk = pv = np.zeros((layers, 1, heads, 0, 64), np.float32)
         out, prev, pause = [], {START}, 0
         for _ in range(min(1000, 14 * len(ids) + 40)):
-            lg, pk, pv = self._run("t3_step.fp16.onnx", "core", inputs_embeds=x, past_k=pk, past_v=pv)
+            lg, pk, pv = self._run(step, pid, inputs_embeds=x, past_k=pk, past_v=pv)
             logits = lg[0]
-            if pause >= MAX_PAUSE:
+            if pause >= limit:
                 logits[silent] = -1e9
             t = sample(logits, prev, rng, temperature)
             if t == STOP:
@@ -260,8 +281,12 @@ class VoiceBox:
         return "".join(self._s["vocab"][i] for i in ids[2:]).replace("Ġ", " ").strip()
 
     def speak(self, text: str, voice: str = "aarav", expression: str = "", tone: Tone | None = None, check: bool = True,
-              pause_ms: int = 180, progress=lambda percent, stage: None) -> np.ndarray:
-        """Text to finished 24 kHz audio. Raises Problem when the voice cannot read the text."""
+              pause_ms: int | None = None, progress=lambda percent, stage: None, natural: bool = False, calm: int = 40) -> np.ndarray:
+        """Text to finished 24 kHz audio. Raises Problem when the voice cannot read the text.
+
+        natural: talk instead of read, with the larger engine (English voices). calm 0..100: longer pauses, slower."""
+        if not 0 <= calm <= 100:
+            raise Problem("calm must be 0 to 100")
         v = self.find(voice)
         if why := self.problem(v, text):
             raise Problem(why)
@@ -272,15 +297,19 @@ class VoiceBox:
         tone = tone or Tone()
         with self._lock:
             progress(1, "Getting ready")
-            wavs = self._hindi(v, text, progress) if v.get("hindi") else self._english(v, text, expression, check, progress)
-            gap = np.zeros(SR * pause_ms // 1000, np.float32)
-            raw = np.concatenate([a for w in wavs for a in (w, gap)][:-1])
+            natural = natural and not v.get("hindi")
+            parts = chunks(TAG.sub(" ", text)) if v.get("hindi") else chunks(text, Natural.CHUNK) if natural else chunks(text)
+            wavs = self._hindi(v, parts, progress) if v.get("hindi") else self._english(v, parts, expression, check, progress, natural)
+            gaps = [Natural.pause(c, calm) if natural and pause_ms is None else (180 if pause_ms is None else pause_ms) / 1000 for c in parts]
+            raw = np.concatenate([a for w, g in zip(wavs, gaps) for a in (w, np.zeros(int(SR * g), np.float32))][:-1])
+            if natural:
+                tone = replace(tone, speed=max(0.6, tone.speed * Natural.speed(calm)))
             progress(92, "Removing noise")
             out = audio.finish(raw, tone, self.denoiser if tone.noise else None)
             progress(100, "Done")
             return out
 
-    def _hindi(self, v, text, progress):
+    def _hindi(self, v, parts, progress):
         d = packs.ensure("hindi", self.quiet)
         if "hi" not in self._s:
             table = dict(l.split("\t") for l in (d / "hindi_words.txt").read_text(encoding="utf-8").splitlines())
@@ -288,17 +317,18 @@ class VoiceBox:
             self._s["hi"] = table, vocab
         table, vocab = self._s["hi"]
         style = np.frombuffer((d / f"{v['id']}.bin").read_bytes(), "<f4").reshape(-1, 1, 256)
-        parts, out = chunks(TAG.sub(" ", text)), []
+        out = []
         for i, p in enumerate(parts):
             progress(5 + 85 * i / len(parts), "Speaking")
             x = hindi_ids(phonemes(p, table), vocab)
             out.append(self._run("kokoro.onnx", "hindi", input_ids=np.array([x], np.int64), style=style[min(len(x) - 2, len(style) - 1)], speed=np.ones(1, np.float32))[0].ravel())
         return out
 
-    def _english(self, v, text, expression, check, progress):
-        if v["id"] not in self._profiles:
-            self._profiles[v["id"]] = self._voice_bin(v)
-        p, parts = self._profiles[v["id"]], chunks(text)
+    def _english(self, v, parts, expression, check, progress, natural=False):
+        key = (v["id"], natural)
+        if key not in self._profiles:
+            self._profiles[key] = self._voice_bin(v, natural)
+        p = self._profiles[key]
         lines = [f"{expression} {c}" if expression and not c.startswith("[") and (i == 0 or expression in MOODS) else c for i, c in enumerate(parts)]
         best, errs = [None] * len(parts), [10 ** 9] * len(parts)
         for rnd in range(3):
@@ -308,7 +338,7 @@ class VoiceBox:
                 span = (75 if rnd == 0 else 4) / len(todo)
                 ids = self.tok.encode(punc_norm(lines[i])).ids
                 rng = np.random.default_rng([7, i, rnd])
-                sp, ended = self._tokens(ids, p["cond"], rng, 0.75 + 0.05 * rnd, lambda f: progress(base + span * 0.6 * min(f, 1), "Reading your words"))
+                sp, ended = self._tokens(ids, p["cond"], rng, (Natural.TEMPERATURE if natural else 0.75 + 0.05 * rnd), lambda f: progress(base + span * 0.6 * min(f, 1), "Reading your words"), natural)
                 sp = [t for t in sp if t < N_SPEECH]
                 progress(base + span * 0.6, "Shaping the voice")
                 w = self._render(sp, p, rng)

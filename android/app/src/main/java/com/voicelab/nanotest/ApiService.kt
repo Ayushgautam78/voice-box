@@ -168,7 +168,10 @@ class ApiService : Service() {
         val expr = j.optString("expression", v.expression).trim().let { if (it.isEmpty() || it.startsWith("[")) it else "[$it]" }
         if (expr.isNotEmpty() && expr !in Expressions.ALL) throw HttpError(400, "Unknown expression. Use one of ${Expressions.ALL}")
         Engine.problem(v, text)?.let { throw HttpError(422, it) }
-        Engine.needs(v).firstOrNull { !Packs.has(this, it) }?.let { throw HttpError(503, "The voice package for ${v.name} is not installed on the phone") }
+        val natural = when (val s = j.optString("style", if (store.natural) "natural" else "standard")) { "natural" -> true; "standard" -> false; else -> throw HttpError(400, "\"style\" must be natural or standard, not $s") }
+        val calm = j.optDouble("calm", store.calm.toDouble()).let { if (it.isNaN() || it < 0 || it > 100) throw HttpError(400, "\"calm\" must be from 0 to 100"); it.toInt() }
+        if (natural && j.has("style") && !v.hindi && !store.canTalk(v)) throw HttpError(422, "${v.name} was cloned in an older version. Clone it again to use style natural")
+        Engine.needs(v, natural && store.canTalk(v)).firstOrNull { !Packs.has(this, it) }?.let { throw HttpError(503, "The voice package for ${v.name} is not installed on the phone") }
         var tone = store.tone
         fun num(k: String, lo: Int, hi: Int, set: (Int) -> Tone) { if (j.has(k)) { val n = j.optDouble(k, Double.NaN); if (n.isNaN() || n < lo || n > hi) throw HttpError(400, "\"$k\" must be from $lo to $hi"); tone = set(n.toInt()) } }
         num("noise", 0, 100) { tone.copy(noise = it) }
@@ -188,7 +191,7 @@ class ApiService : Service() {
         works[w.job.id] = w
         thread {
             try {
-                val raw = Engine.speak(this, store, v, text, expr, w.job)
+                val raw = Engine.speak(this, store, v, text, expr, natural, calm, w.job)
                 w.wav = Engine.wav(Engine.finish(this, raw, tone, w.job))
                 served++
             } catch (e: InterruptedException) { w.code = 499; w.error = "Cancelled" }

@@ -5,11 +5,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.PathInterpolator
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -105,7 +103,7 @@ class Loader(ctx: Context) : LiveView(ctx) {
                     val shape = 0.25f + 0.75f * abs(sin(i * 0.61f) * cos(i * 0.23f))
                     val move = if (on && Ease.on) 0.75f + 0.25f * sin(time * 8 - i * 0.55f) else 0.45f
                     val bh = h * 0.42f * shape * move
-                    ink.color = if (on) Ui.WHITE else faint
+                    ink.color = if (on) Ui.ACCENT else faint
                     r.set(i * gap + gap * 0.22f, h * 0.70f - bh / 2, (i + 1) * gap - gap * 0.22f, h * 0.70f + bh / 2)
                     c.drawRoundRect(r, gap, gap, ink)
                 }
@@ -115,7 +113,7 @@ class Loader(ctx: Context) : LiveView(ctx) {
                 val R = min(w, h) * 0.42f
                 ink.style = Paint.Style.STROKE; ink.strokeWidth = R * 0.13f; ink.color = faint
                 c.drawCircle(w / 2, h / 2, R, ink)
-                ink.color = Ui.WHITE; r.set(w / 2 - R, h / 2 - R, w / 2 + R, h / 2 + R)
+                ink.color = Ui.ACCENT; r.set(w / 2 - R, h / 2 - R, w / 2 + R, h / 2 + R)
                 c.drawArc(r, -90f, 360 * p, false, ink)
                 ink.style = Paint.Style.FILL
                 val a = time * 2.2f
@@ -127,23 +125,23 @@ class Loader(ctx: Context) : LiveView(ctx) {
                 for (k in 0..1) {
                     val cx = w * (if (k == 0) 0.22f else 0.78f); val cy = h * 0.5f
                     ink.color = faint; c.drawCircle(cx, cy, R, ink)
-                    ink.color = Ui.WHITE; c.drawCircle(cx, cy, R * (0.30f + 0.66f * (if (k == 0) 1 - p else p)), ink)
+                    ink.color = Ui.ACCENT; c.drawCircle(cx, cy, R * (0.30f + 0.66f * (if (k == 0) 1 - p else p)), ink)
                     ink.color = Ui.BLACK; c.drawCircle(cx, cy, R * 0.22f, ink)
-                    ink.color = Ui.WHITE; ink.strokeWidth = R * 0.07f
+                    ink.color = Ui.ACCENT; ink.strokeWidth = R * 0.07f
                     for (q in 0..2) { val a = time * -3f * (if (Ease.on) 1 else 0) + q * 2.094f; c.drawLine(cx, cy, cx + cos(a) * R * 0.2f, cy + sin(a) * R * 0.2f, ink) }
                 }
                 ink.strokeWidth = R * 0.07f; c.drawLine(w * 0.22f, h * 0.5f + R * 1.16f, w * 0.78f, h * 0.5f + R * 1.16f, ink)
                 numberY = h * 0.5f + text.textSize * 0.34f
             }
             3 -> { // sound rings spread from the number
-                ink.style = Paint.Style.STROKE; ink.strokeWidth = h * 0.016f; ink.color = Ui.WHITE
+                ink.style = Paint.Style.STROKE; ink.strokeWidth = h * 0.016f; ink.color = Ui.ACCENT
                 for (q in 0..3) {
                     val f = ((if (Ease.on) time * 0.45f else 0f) + q / 4f) % 1f
                     ink.alpha = (230 * (1 - f)).toInt(); c.drawCircle(w / 2, h / 2, h * (0.22f + 0.30f * f), ink)
                 }
                 ink.alpha = 255; ink.style = Paint.Style.FILL
                 r.set(w * 0.1f, h * 0.955f, w * 0.9f, h * 0.985f); ink.color = faint; c.drawRoundRect(r, h, h, ink)
-                r.right = w * (0.1f + 0.8f * p); ink.color = Ui.WHITE; c.drawRoundRect(r, h, h, ink)
+                r.right = w * (0.1f + 0.8f * p); ink.color = Ui.ACCENT; c.drawRoundRect(r, h, h, ink)
                 numberY = h / 2 + text.textSize * 0.34f
             }
             else -> { // a hundred dots, one for each percent
@@ -152,7 +150,7 @@ class Loader(ctx: Context) : LiveView(ctx) {
                 for (i in 0 until 100) {
                     val on = i < shown
                     val pop = if (on && Ease.on) 1 + 0.18f * sin(time * 5 - i * 0.2f) else 1f
-                    ink.color = if (on) Ui.WHITE else faint
+                    ink.color = if (on) Ui.ACCENT else faint
                     c.drawCircle(x0 + (i % cols) * g, h * 0.46f + (i / cols) * g, g * 0.30f * pop, ink)
                 }
                 numberY = h * 0.32f
@@ -164,80 +162,13 @@ class Loader(ctx: Context) : LiveView(ctx) {
     }
 }
 
-/** "Pulse": a ring closes on the circle; tap as they meet. Something to play while a voice is being made. */
-class Pulse(ctx: Context, private val store: Store) : LiveView(ctx) {
-    private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Ui.display(ctx) }
-    private var score = 0
-    private var combo = 0
-    private var ring = 1f // 1 = far away, 0 = centre
-    private var playing = false
-    private var flash = 0f
-    private var word = "Tap to play"
-    private val target = 0.36f
-    private class Bit(var x: Float, var y: Float, val vx: Float, val vy: Float, var life: Float)
-    private val bits = ArrayList<Bit>()
-    private val rnd = java.util.Random()
-
-    init { isClickable = true; contentDescription = "Pulse game. Tap when the ring meets the circle." }
-
-    private fun speed() = 0.55f + min(score, 40) * 0.018f
-
-    override fun paint(c: Canvas, dt: Float) {
-        val w = width.toFloat(); val h = height.toFloat(); val R = min(w, h) * 0.5f
-        if (playing) {
-            ring -= dt * speed()
-            if (ring < target - 0.16f) miss()
-        }
-        flash = max(0f, flash - dt * 3)
-        ink.style = Paint.Style.FILL; ink.color = Ui.BLACK
-        c.drawCircle(w / 2, h / 2, R * (target + 0.05f * flash), ink)
-        ink.style = Paint.Style.STROKE; ink.strokeWidth = R * 0.05f
-        if (playing) { ink.alpha = (255 * (1.1f - ring).coerceIn(0.25f, 1f)).toInt(); c.drawCircle(w / 2, h / 2, R * ring, ink); ink.alpha = 255 }
-        ink.style = Paint.Style.FILL
-        val it = bits.iterator()
-        while (it.hasNext()) {
-            val b = it.next(); b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt * 1.6f
-            if (b.life <= 0) it.remove() else { ink.alpha = (255 * b.life).toInt(); c.drawCircle(b.x, b.y, R * 0.04f, ink) }
-        }
-        ink.alpha = 255
-        text.color = Ui.WHITE; text.textSize = R * 0.26f
-        c.drawText(if (playing || score > 0) "$score" else "Go", w / 2, h / 2 + text.textSize * 0.35f, text)
-        text.color = Ui.BLACK; text.textSize = R * 0.13f
-        c.drawText(word, w / 2, h - R * 0.06f, text)
-        text.textAlign = Paint.Align.RIGHT; c.drawText("Best ${store.best}", w - R * 0.08f, R * 0.16f, text); text.textAlign = Paint.Align.CENTER
-    }
-
-    private fun miss() {
-        playing = false; combo = 0
-        word = if (score > store.best) { store.best = score; "New best! Tap to play again" } else "Missed. Tap to play again"
-    }
-
-    override fun onTouchEvent(e: MotionEvent): Boolean { if (e.action == MotionEvent.ACTION_DOWN) { performClick(); return true }; return super.onTouchEvent(e) }
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        if (!playing) { playing = true; score = 0; combo = 0; ring = 1f; word = "Tap as they meet"; invalidate(); return true }
-        val off = abs(ring - target)
-        if (off < 0.11f) {
-            combo = if (off < 0.04f) combo + 1 else 0
-            score += if (off < 0.04f) 1 + min(combo, 4) else 1
-            word = if (off < 0.04f) (if (combo > 1) "Perfect ×$combo" else "Perfect") else "Good"
-            flash = 1f; ring = 1f
-            if (Ease.on) repeat(10) { val a = rnd.nextFloat() * 2 * PI.toFloat(); val v = height * (0.2f + 0.4f * rnd.nextFloat()); bits.add(Bit(width / 2f, height / 2f, cos(a) * v, sin(a) * v, 1f)) }
-            if (store.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        } else miss()
-        invalidate()
-        return true
-    }
-}
-
 /** The recording as bars: tap or drag to move through it. */
 class WavePlayer(ctx: Context) : View(ctx) {
     private var bars = FloatArray(0)
     var position = 0f
         set(v) { field = v; invalidate() }
     var onSeek: (Float) -> Unit = {}
+    var color = Ui.ACCENT
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
     private var reveal = 1f
@@ -265,7 +196,7 @@ class WavePlayer(ctx: Context) : View(ctx) {
         for (i in bars.indices) {
             val p = ((reveal * 1.6f) - i / bars.size * 0.6f - i * 0.6f / bars.size).coerceIn(0f, 1f)
             val h = max(g * 0.5f, height * bars[i] * p)
-            ink.color = if (i / bars.size.toFloat() <= position) Ui.BLACK else 0xFFC9C9C9.toInt()
+            ink.color = if (i / bars.size.toFloat() <= position) color else (color and 0xFFFFFF) or 0x40000000
             r.set(i * g + g * 0.22f, (height - h) / 2, (i + 1) * g - g * 0.22f, (height + h) / 2)
             c.drawRoundRect(r, g, g, ink)
         }

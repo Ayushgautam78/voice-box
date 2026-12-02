@@ -260,6 +260,8 @@ class Cloner(private val open: (String, OrtSession.SessionOptions) -> OrtSession
         fun put(name: String, n: Int, fill: (ByteBuffer) -> Unit) =
             File(outDir, name).writeBytes(ByteBuffer.allocate(n).order(ByteOrder.LITTLE_ENDIAN).also(fill).array())
         put("cond_emb.f32", condEmb.size * 4) { b -> condEmb.forEach { b.putFloat(it) } }
+        put("speaker_emb.f32", spk.size * 4) { b -> spk.forEach { b.putFloat(it) } } // for the Natural engine
+        put("t3_tokens.i64", ttok.size * 8) { b -> ttok.forEach { b.putLong(it.toLong()) } }
         put("prompt_token.i64", ptok.size * 8) { b -> ptok.forEach { b.putLong(it.toLong()) } }
         put("prompt_feat.f32", feat.size * 4) { b -> feat.forEach { b.putFloat(it) } }
         put("xvector.f32", xvec.size * 4) { b -> xvec.forEach { b.putFloat(it) } }

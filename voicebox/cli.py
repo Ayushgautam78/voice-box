@@ -23,6 +23,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-v", "--voice", default="aarav")
     p.add_argument("-o", "--out", default="voicebox.wav")
     p.add_argument("--expression", default="", help="surprised, sarcastic, dramatic, laugh, chuckle, sigh, gasp …")
+    p.add_argument("--natural", action="store_true", help="talk like a person instead of reading (larger, slower engine)")
+    p.add_argument("--calm", type=int, default=40, help="with --natural: 0 lively to 100 very calm")
     p.add_argument("--no-check", action="store_true", help="faster: do not listen back for wrong words")
     for n, t, d in (("noise", int, 70), ("clarity", int, 35), ("bass", int, 0), ("bright", int, 20), ("speed", float, 1.0), ("loudness", int, -16)):
         p.add_argument(f"--{n}", type=t, default=d)
@@ -35,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("delete", help="delete one of your own voices")
     p.add_argument("id")
     p = sub.add_parser("setup", help="download models now instead of on first use")
-    p.add_argument("packs", nargs="*", default=["core", "check"], help="core, check, clone, hindi or all")
+    p.add_argument("packs", nargs="*", default=["core", "check"], help="core, natural, check, clone, hindi or all")
     p = sub.add_parser("serve", help="run the local web API")
     p.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to let other devices on your network connect")
     p.add_argument("--port", type=int, default=8808)
@@ -66,7 +68,7 @@ def run(a) -> int:
             if int(percent) // 5 != last[0]:
                 last[0] = int(percent) // 5
                 print(f"\r{int(percent)}% {stage:<26}", end="", file=sys.stderr, flush=True)
-        w = vb.speak(text, a.voice, a.expression, Tone(a.noise, a.clarity, a.bass, a.bright, a.speed, a.loudness), not a.no_check, progress=tell)
+        w = vb.speak(text, a.voice, a.expression, Tone(a.noise, a.clarity, a.bass, a.bright, a.speed, a.loudness), not a.no_check, progress=tell, natural=a.natural, calm=a.calm)
         out = Path(a.out)
         out.parent.mkdir(parents=True, exist_ok=True)
         sf.write(out, w, 24000)
@@ -91,7 +93,7 @@ def run(a) -> int:
     elif a.cmd == "setup":
         for pid in [p["id"] for p in packs.manifest()["packs"]] if "all" in a.packs else a.packs:
             if pid not in [p["id"] for p in packs.manifest()["packs"]]:
-                raise Problem(f"No package called {pid}. Use core, check, clone, hindi or all.")
+                raise Problem(f"No package called {pid}. Use core, natural, check, clone, hindi or all.")
             packs.ensure(pid)
         print("Ready")
     elif a.cmd == "serve":
@@ -103,7 +105,7 @@ def run(a) -> int:
     elif a.cmd == "doctor":
         print(f"voicebox {__version__}\nfiles: {packs.home()}\ndownloads from: {packs.manifest()['base_url'] or '(not set)'}")
         for p in packs.manifest()["packs"]:
-            print(f"{p['id']:<6} {'installed' if packs.installed(p['id']) else 'not installed':<14} {sum(f['size'] for f in p['files']) // 10**6} MB  {p['about']}")
+            print(f"{p['id']:<8} {'installed' if packs.installed(p['id']) else 'not installed':<14} {sum(f['size'] for f in p['files']) // 10**6} MB  {p['about']}")
     return 0
 
 

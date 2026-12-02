@@ -5,6 +5,7 @@ Voice Box by Ayush
 | Part | Source | Licence | Changes |
 |---|---|---|---|
 | Speech model | [Chatterbox Nano](https://huggingface.co/ResembleAI/chatterbox-nano), Resemble AI | MIT | Fine-tuned on Indian-accented English, converted to ONNX, some weights stored as 16-bit |
+| Natural talking model | [Chatterbox Turbo](https://huggingface.co/ResembleAI/chatterbox-turbo), Resemble AI | MIT | Converted to ONNX, weights stored as 8-bit and 16-bit |
 | Fine-tuning data | [Mozilla Common Voice](https://commonvoice.mozilla.org), Indian accent subset | CC0 | |
 | Speech tokenizer, speaker encoder and flow code | CosyVoice / S3Tokenizer / CAMPPlus, as shipped with Chatterbox | Apache-2.0 / MIT | Converted to ONNX |
 | Noise remover | [DPDFNet](https://huggingface.co/Ceva-IP/DPDFNet), Ceva | Apache-2.0 | None |

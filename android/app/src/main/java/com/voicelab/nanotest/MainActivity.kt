@@ -41,7 +41,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -55,7 +54,11 @@ class MainActivity : Activity() {
     private lateinit var page: FrameLayout
     private lateinit var tabs: FrameLayout
     private lateinit var marker: View
-    private val tabViews = ArrayList<Pair<Icon, TextView>>()
+    private val tabViews = ArrayList<Icon>()
+    private var sysTop = 0 // system bars
+    private var sysBottom = 0
+    private var atPlayer = false
+    private var sheet: View? = null
     private val tabNames = listOf("Studio", "Voices", "Library", "API", "Settings")
     private var tab = 0
     private var sub = false // a page without the tab bar is open
@@ -83,19 +86,25 @@ class MainActivity : Activity() {
         draft = savedInstanceState?.getString("draft") ?: ""
         take = store.history().firstOrNull()
         root = FrameLayout(this)
-        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        page = FrameLayout(this)
+        page = FrameLayout(this).apply { setBackgroundColor(Ui.WHITE) }
+        root.addView(page, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         tabs = tabBar()
-        shell.addView(page, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        shell.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, dp(70f)))
-        // Android 15+ draws apps edge to edge: keep content clear of the system bars and keyboard.
-        if (Build.VERSION.SDK_INT >= 35) shell.setOnApplyWindowInsetsListener { v, ins ->
-            val b = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
-            val bottom = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime()).bottom
-            v.setPadding(b.left, b.top, b.right, bottom)
-            ins
+        root.addView(tabs, FrameLayout.LayoutParams(MATCH_PARENT, dp(66f), Gravity.BOTTOM).apply { setMargins(dp(18f), 0, dp(18f), dp(14f)) })
+        // drawn edge to edge, so a page's colour reaches under the status bar; pages keep their content clear of the bars
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false)
+            window.statusBarColor = 0; window.navigationBarColor = 0
+            root.setOnApplyWindowInsetsListener { _, ins ->
+                val b = ins.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                val ime = ins.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                page.setPadding(b.left, 0, b.right, ime)
+                (tabs.layoutParams as FrameLayout.LayoutParams).bottomMargin = b.bottom + dp(10f)
+                tabs.requestLayout()
+                tabs.visibility = if (ime > 0 || sub) View.GONE else View.VISIBLE
+                if (b.top != sysTop || b.bottom != sysBottom) { sysTop = b.top; sysBottom = b.bottom; if (!sub && page.childCount > 0) ui.post { go(tab, false) } }
+                ins
+            }
         }
-        root.addView(shell)
         setContentView(root)
         if (Packs.has(this, "core") || prefs.getBoolean("skipped", false)) go(0, false) else setup()
         if (savedInstanceState == null) intro()
@@ -139,22 +148,14 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- navigation
 
-    private fun tabBar() = FrameLayout(this).apply {
-        setBackgroundColor(Ui.WHITE)
-        addView(View(context).apply { setBackgroundColor(Ui.LINE) }, FrameLayout.LayoutParams(MATCH_PARENT, dp(1f)))
-        marker = View(context).apply { background = Ui.box(context, Ui.BLACK, Ui.BLACK, 2f) }
-        addView(marker, FrameLayout.LayoutParams(dp(28f), dp(3f)))
+    private fun tabBar() = Glass(this, page, 26f).apply {
+        marker = View(context).apply { background = Ui.box(context, 0xB8FFFFFF.toInt(), 0xB8FFFFFF.toInt(), 18f) }
+        addView(marker, FrameLayout.LayoutParams(dp(56f), dp(50f), Gravity.CENTER_VERTICAL))
         val row = LinearLayout(context)
         listOf("studio", "voices", "library", "api", "settings").forEachIndexed { i, k ->
-            val ic = Icon(context, k)
-            val tx = Ui.text(context, tabNames[i], 11.5f).apply { gravity = Gravity.CENTER }
-            tabViews.add(ic to tx)
-            row.addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = tabNames[i]
-                addView(ic, LinearLayout.LayoutParams(dp(24f), dp(24f)))
-                addView(tx, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3f) })
-                setOnClickListener { buzz(it); go(i) }
-            }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            val ic = Icon(context, k).apply { val q = dp(21f); setPadding(0, q, 0, q) }
+            tabViews.add(ic)
+            row.addView(ic.apply { contentDescription = tabNames[i]; isFocusable = true; background = Ui.box(context, 0, 0, 18f); setOnClickListener { buzz(it); atPlayer = false; go(i) } }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
         }
         addView(row, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) moveMarker(false) }
@@ -162,17 +163,26 @@ class MainActivity : Activity() {
 
     private fun moveMarker(animate: Boolean) {
         val w = tabs.width / tabNames.size.toFloat()
-        val x = w * tab + w / 2 - dp(14f)
+        val x = w * tab + w / 2 - dp(28f)
         if (animate && Ease.on) {
             marker.animate().translationX(x).setDuration(380).setInterpolator(Ease.out).start()
-            ValueAnimator.ofFloat(1f, 1.9f, 1f).apply { duration = 380; addUpdateListener { marker.scaleX = it.animatedValue as Float } }.start()
+            ValueAnimator.ofFloat(1f, 1.25f, 1f).apply { duration = 380; addUpdateListener { marker.scaleX = it.animatedValue as Float } }.start()
         } else marker.translationX = x
+    }
+
+    /** Colour of the page and of the status bar icons on it. */
+    private fun paper(c: Int) {
+        page.setBackgroundColor(c)
+        if (Build.VERSION.SDK_INT >= 30) window.insetsController?.setSystemBarsAppearance(if (Tint.dark(c)) 0 else android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS)
     }
 
     private fun go(i: Int, animate: Boolean = true) {
         val from = tab
+        closeSheet()
         tab = i; sub = false; onTick = null; loader = null; stageText = null
-        tabViews.forEachIndexed { k, (ic, tx) -> ic.on = k == i; tx.setTextColor(if (k == i) Ui.BLACK else Ui.GREY) }
+        Ui.ACCENT = Tint.strong(store.active().color)
+        paper(if (i >= 2) Ui.PAPER else Ui.WHITE)
+        tabViews.forEachIndexed { k, ic -> ic.on = k == i }
         tabs.visibility = View.VISIBLE
         moveMarker(animate && from != i)
         val v = when (i) { 0 -> studio(); 1 -> voicesPage(); 2 -> libraryPage(); 3 -> apiPage(); else -> settingsPage() }
@@ -190,11 +200,13 @@ class MainActivity : Activity() {
         old.animate().translationX(-dp(30f).toFloat() * dir).alpha(0f).setDuration(180).withEndAction { page.removeView(old) }.start()
     }
 
-    private fun open(v: View) { sub = true; onTick = null; tabs.visibility = View.GONE; show(v, 1) }
+    private fun open(v: View) { closeSheet(); paper(Ui.WHITE); sub = true; onTick = null; tabs.visibility = View.GONE; show(v, 1) }
 
     @Deprecated("Simple back handling")
     override fun onBackPressed() {
+        if (sheet != null) return closeSheet()
         stopRecording(false)
+        if (tab == 0 && !sub && atPlayer) { atPlayer = false; stopPlayer(); return go(0, false) }
         if (sub) { if (Packs.has(this, "core") || prefs.getBoolean("skipped", false)) go(tab) else setup() }
         else if (tab != 0) go(0) else @Suppress("DEPRECATION") super.onBackPressed()
     }
@@ -202,13 +214,13 @@ class MainActivity : Activity() {
     private class Page(val view: ScrollView, val col: LinearLayout)
 
     private fun page(title: String, note: String = "", back: Boolean = false): Page {
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), dp(20f), dp(20f), dp(32f)) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), dp(16f), dp(20f), sysBottom + dp(if (back) 32f else 104f)) }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         if (back) head.addView(icon("back", "Back") { @Suppress("DEPRECATION") onBackPressed() }, LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { leftMargin = -dp(14f) })
         head.addView(Ui.title(this, title, 32f))
         col.addView(head)
         if (note.isNotEmpty()) col.addView(Ui.text(this, note, 15f), lp(4f))
-        return Page(ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }, col)
+        return Page(ScrollView(this).apply { isFillViewport = true; setPadding(0, sysTop, 0, 0); isVerticalScrollBarEnabled = false; addView(col) }, col)
     }
 
     private fun lp(top: Float = 0f, w: Int = MATCH_PARENT, h: Int = WRAP_CONTENT) = LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) }
@@ -220,14 +232,98 @@ class MainActivity : Activity() {
         setOnClickListener { buzz(it); tap(this) }
     }
 
-    private fun chips(items: List<Pair<String, String>>, selected: String?, pick: (String) -> Unit): HorizontalScrollView = HorizontalScrollView(this).apply {
+    /** Text tabs with an underline in the voice's colour. */
+    private fun tabsRow(items: List<Pair<String, String>>, selected: String?, pick: (String) -> Unit): HorizontalScrollView = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false; clipToPadding = false
         val row = LinearLayout(context)
         var chosen: View? = null
-        for ((id, label) in items) row.addView(Ui.chip(context, label, id == selected).apply { setOnClickListener { buzz(it); pick(id) }; if (id == selected) chosen = this },
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(8f) })
+        for ((id, label) in items) row.addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; isFocusable = true; contentDescription = label; isSelected = id == selected
+            addView(Ui.text(context, label, 16f, if (id == selected) Ui.BLACK else 0xFF6F6F6F.toInt(), true).apply { gravity = Gravity.CENTER; minHeight = dp(44f) })
+            addView(View(context).apply { background = Ui.box(context, if (id == selected) Ui.ACCENT else 0, if (id == selected) Ui.ACCENT else 0, 2f) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(3f)))
+            setOnClickListener { buzz(it); pick(id) }
+            if (id == selected) chosen = this
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(22f) })
         addView(row)
         post { chosen?.let { scrollTo((it.left - dp(40f)).coerceAtLeast(0), 0) } }
+    }
+
+    /** Two or three choices side by side. */
+    private fun segment(items: List<Pair<String, String>>, selected: String, pick: (String) -> Unit) = LinearLayout(this).apply {
+        background = Ui.box(context, 0x12000000, 0, 15f); val q = dp(4f); setPadding(q, q, q, q)
+        for ((id, label) in items) addView(Ui.text(context, label, 15f, if (id == selected) Ui.BLACK else Ui.GREY, true).apply {
+            gravity = Gravity.CENTER; minHeight = dp(46f); isFocusable = true; isSelected = id == selected
+            background = if (id == selected) Ui.box(context, Ui.WHITE, Ui.WHITE, 12f) else Ui.box(context, 0, 0, 12f)
+            if (id == selected) elevation = dp(1.5f).toFloat()
+            setOnClickListener { buzz(it); if (id != selected) pick(id) }
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+    }
+
+    private class Tile(val id: String, val label: String, val icon: String, val color: Int)
+    private val tileIcons = mapOf("" to ("flat" to 0xFF8A8A8A), "[surprised]" to ("gasp" to 0xFFE99A00), "[sarcastic]" to ("smirk" to 0xFF5E60CE), "[dramatic]" to ("bolt" to 0xFFEF476F), "[laugh]" to ("face" to 0xFF1FA08F),
+        "[chuckle]" to ("face" to 0xFFF3722C), "[sigh]" to ("wave" to 0xFF4D96FF), "[gasp]" to ("gasp" to 0xFFD6409F))
+    private fun tile(id: String) = (tileIcons[id] ?: ("wave" to 0xFF43AA8B)).let { (i, c) -> Tile(id, if (id.isEmpty()) "None" else Expressions.label(id), i, c.toInt()) }
+
+    private fun tiles(items: List<Tile>, selected: String?, pick: (String) -> Unit) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        for ((k, three) in items.chunked(3).withIndex()) addView(LinearLayout(context).apply {
+            for (j in 0..2) {
+                val t = three.getOrNull(j)
+                addView(if (t == null) View(context) else LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL; setPadding(dp(13f), dp(13f), dp(6f), dp(12f)); isFocusable = true; contentDescription = t.label; isSelected = t.id == selected
+                    background = Ui.box(context, if (t.id == selected) Ui.WHITE else 0x99FFFFFF.toInt(), if (t.id == selected) Ui.BLACK else 0x14000000, 20f)
+                    addView(Icon(context, t.icon, t.color), LinearLayout.LayoutParams(dp(25f), dp(25f)))
+                    addView(Ui.text(context, t.label, 14.5f, Ui.BLACK, true).apply { maxLines = 1 }, lp(12f))
+                    Ui.press(this); setOnClickListener { buzz(it); pick(t.id) }
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (j > 0) leftMargin = dp(9f) })
+            }
+        }, lp(if (k > 0) 9f else 0f))
+    }
+
+    /** A glass sheet over the current page. */
+    private fun sheet(title: String, fill: (LinearLayout) -> Unit) {
+        closeSheet()
+        val over = FrameLayout(this).apply { setBackgroundColor(0x1F000000); isClickable = true; setOnClickListener { closeSheet() } }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), dp(18f), dp(20f), dp(24f)) }
+        col.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(Ui.title(context, title, 26f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(icon("close", "Close") { closeSheet() }, LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { rightMargin = -dp(12f) })
+        })
+        fill(col)
+        val scroll = object : ScrollView(this) { override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec((root.height * 0.72f).toInt(), View.MeasureSpec.AT_MOST)) }
+        scroll.isVerticalScrollBarEnabled = false; scroll.addView(col)
+        val glass = Glass(this, page, 34f, 0xB0FFFFFF.toInt()).apply { addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        over.addView(glass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(10f), 0, dp(10f), sysBottom + dp(10f)) })
+        root.addView(over, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        sheet = over; tabs.visibility = View.GONE
+        if (Ease.on) { glass.translationY = dp(420f).toFloat(); glass.animate().translationY(0f).setDuration(420).setInterpolator(Ease.out).start() }
+    }
+
+    private fun closeSheet() {
+        val s = sheet ?: return
+        sheet = null
+        if (!sub) tabs.visibility = View.VISIBLE
+        if (Ease.on) (s as ViewGroup).getChildAt(0).animate().translationY(dp(520f).toFloat()).setDuration(220).withEndAction { root.removeView(s) }.start() else root.removeView(s)
+    }
+
+    /** White cards of rows, for settings. */
+    private fun group(col: LinearLayout, vararg rows: View) = col.addView(LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = Ui.box(context, Ui.WHITE, Ui.WHITE, 22f)
+        rows.forEachIndexed { i, v -> if (i > 0) addView(View(context).apply { setBackgroundColor(0xFFEFEEEC.toInt()) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1f)).apply { leftMargin = dp(62f) }); addView(v) }
+    }, lp(16f))
+
+    private fun item(kind: String, color: Long, title: String, end: View?, tap: ((View) -> Unit)? = null) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16f), dp(8f), dp(14f), dp(8f)); minimumHeight = dp(62f)
+        addView(Icon(context, kind, Ui.WHITE).apply { val q = dp(7f); setPadding(q, q, q, q); background = Ui.box(context, color.toInt(), color.toInt(), 11f) }, LinearLayout.LayoutParams(dp(35f), dp(35f)).apply { rightMargin = dp(13f) })
+        addView(Ui.text(context, title, 16f, Ui.BLACK, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        end?.let { addView(it) }
+        if (tap != null) { background = Ui.box(context, 0, 0, 22f); setOnClickListener { buzz(it); tap(it) } }
+    }
+
+    private fun switchItem(kind: String, color: Long, title: String, on: Boolean, set: (Boolean) -> Unit): View {
+        val s = Toggle(this).apply { isChecked = on; contentDescription = title; setOnCheckedChangeListener { b, v -> buzz(b); set(v) } }
+        return item(kind, color, title, s) { s.toggle() }
     }
 
     private fun row(vararg v: View) = LinearLayout(this).apply { v.forEachIndexed { i, x -> addView(x, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(10f) }) } }
@@ -249,28 +345,14 @@ class MainActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         val t = Ui.text(context, show(value), 14f, Ui.BLACK, true)
         addView(LinearLayout(context).apply { addView(Ui.text(context, name, 15f, Ui.BLACK), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); addView(t) })
-        addView(SeekBar(context).apply {
-            max = (hi - lo) / step; progress = (value - lo) / step; progressTintList = ColorStateList.valueOf(Ui.BLACK); thumbTintList = progressTintList
-            progressBackgroundTintList = ColorStateList.valueOf(0xFF9A9A9A.toInt()); minimumHeight = dp(48f); contentDescription = name
+        addView(Track(context, Ui.ACCENT).apply {
+            max = (hi - lo) / step; progress = (value - lo) / step; contentDescription = name
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar, v: Int, u: Boolean) { val x = lo + v * step; t.text = show(x); if (u) { set(x); if (v % 4 == 0) buzz(s) } }
                 override fun onStartTrackingTouch(s: SeekBar) {}
                 override fun onStopTrackingTouch(s: SeekBar) = done()
             })
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { marginStart = -dp(12f); marginEnd = -dp(12f) })
-    }
-
-    private fun toggle(title: String, note: String, on: Boolean, set: (Boolean) -> Unit) = LinearLayout(this).apply {
-        gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12f), 0, dp(12f))
-        addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(Ui.text(context, title, 16f, Ui.BLACK, true)); addView(Ui.text(context, note, 14f)) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { rightMargin = dp(12f) })
-        val s = Switch(context).apply {
-            isChecked = on; contentDescription = title; minimumHeight = dp(48f)
-            thumbTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(Ui.BLACK, 0xFF9A9A9A.toInt()))
-            trackTintList = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(0xFF6A6A6A.toInt(), 0xFFC4C4C4.toInt()))
-            setOnCheckedChangeListener { b, v -> buzz(b); set(v) }
-        }
-        addView(s)
-        setOnClickListener { s.toggle() }
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(2f) })
     }
 
     private fun ask(title: String, msg: String, yes: String, run: () -> Unit) =
@@ -287,9 +369,9 @@ class MainActivity : Activity() {
     private fun mb(n: Long) = if (n >= 1_000_000_000) "%.1f GB".format(n / 1e9) else "${n / 1_000_000} MB"
 
     private fun setup() {
-        val p = page("Set up your voices", "The app is small. Choose the parts you want; they download once and then work offline.")
+        val p = page("Set up your voices")
         packList(p.col)
-        p.col.addView(Ui.text(this, "Look around first", 16f, Ui.BLACK, true).apply {
+        p.col.addView(Ui.text(this, "Skip", 16f, Ui.BLACK, true).apply {
             gravity = Gravity.CENTER; setPadding(0, dp(18f), 0, dp(18f)); setOnClickListener { prefs.edit().putBoolean("skipped", true).apply(); go(0) }
         }, lp(8f))
         tab = 0; sub = false
@@ -319,21 +401,21 @@ class MainActivity : Activity() {
                         addView(Icon(context, "check").apply { contentDescription = "Installed" }, LinearLayout.LayoutParams(dp(24f), dp(24f)))
                         if (!running) addView(icon("trash", "Remove ${k.name}") { ask("Remove ${k.name}?", "Frees ${mb(k.size)}. You can download it again later.", "Remove") { thread { Engine.free(); Packs.remove(this@MainActivity, k) } } }, LinearLayout.LayoutParams(dp(48f), dp(48f)))
                     } else if (!running) addView(CheckBox(context).apply {
-                        isChecked = k.id in want; contentDescription = k.name; minimumHeight = dp(48f); buttonTintList = ColorStateList.valueOf(Ui.BLACK)
+                        isChecked = k.id in want; contentDescription = k.name; minimumHeight = dp(48f); buttonTintList = ColorStateList.valueOf(Ui.ACCENT)
                         setOnCheckedChangeListener { _, on -> if (on) want.add(k.id) else want.remove(k.id); draw() }
                     })
                 }.also { stagger(it, i) })
                 holder.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH_PARENT, 1))
             }
             if (running) {
-                val ld = Loader(this).apply { style = prefs.getInt("loader", 0) }
+                val ld = Loader(this).apply { style = prefs.getInt("loader", 0).coerceAtLeast(0) }
                 val note = Ui.text(this, "Starting", 15f, Ui.WHITE, true).apply { gravity = Gravity.CENTER }
                 holder.addView(Ui.card(this, Ui.BLACK, Ui.BLACK).apply {
                     addView(ld, LinearLayout.LayoutParams(MATCH_PARENT, dp(170f))); addView(note, lp(10f))
                     addView(Ui.text(context, "Pause", 16f, Ui.WHITE, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(14f), 0, dp(6f)); setOnClickListener { Packs.stop = true } })
                     setOnClickListener { ld.style = (ld.style + 1) % Loader.STYLES.size; prefs.edit().putInt("loader", ld.style).apply() }
                 }, lp(18f))
-                if (store.game) holder.addView(Pulse(this, store), lp(14f, h = dp(240f)))
+                holder.addView(game(), lp(14f, h = WRAP_CONTENT))
                 loader = ld; stageText = note
             } else {
                 val todo = Packs.all(this).filter { it.id in want && !Packs.installed(this, it) }
@@ -360,133 +442,212 @@ class MainActivity : Activity() {
         if (Packs.onMobileData(this)) ask("Use mobile data?", "This downloads ${mb(list.sumOf { it.size })}. Wi-Fi may be cheaper.", "Use mobile data") { run() } else run()
     }
 
-    private fun packagesPage() = page("Packages", "Parts of the voice engine on this phone.", true).also { p ->
+    private fun packagesPage() = page("Packages", back = true).also { p ->
         ui.post { }
         open(p.view); packList(p.col)
     }
 
     // ---------------------------------------------------------------- studio
 
-    private fun studio(): View {
-        val v = store.active()
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20f), dp(18f), dp(20f), dp(32f)) }
-        col.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(Mark(context), LinearLayout.LayoutParams(dp(38f), dp(38f)).apply { rightMargin = dp(12f) })
-            addView(Ui.title(context, "Voice Box", 30f))
-        })
-        val missing = Engine.needs(v).firstOrNull { !Packs.has(this, it) }
-        // who is speaking
-        col.addView(Ui.card(this, Ui.SOFT, Ui.SOFT).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; Ui.press(this)
-            addView(Avatar(context).show(v.name, v.glyph, v.photo), LinearLayout.LayoutParams(dp(56f), dp(56f)))
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(14f), 0, 0, 0)
-                addView(Ui.text(context, v.name, 20f, Ui.BLACK, true)); addView(Ui.text(context, v.about, 14f))
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(Ui.text(context, "Change", 15f, Ui.BLACK, true))
-            contentDescription = "Voice: ${v.name}. Tap to change."
-            setOnClickListener { buzz(it); go(1) }
-        }, lp(18f))
+    private var big: Ring? = null
 
-        val input = Ui.field(this, if (v.hindi) "यहाँ हिन्दी में लिखें…" else "Write what ${v.name} should say…", draft, 6).apply { textSize = 18f }
-        val count = Ui.text(this, "", 13f)
-        fun tell() { val n = draft.trim().split(Regex("\\s+")).count { it.isNotEmpty() }; count.text = "$n words · about ${(n / 2.4).toInt()} s of speech" }
-        watch(input) { draft = it; tell() }
-        tell()
-        col.addView(input, lp(14f))
-        col.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(count, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(Ui.text(context, "Paste", 15f, Ui.BLACK, true).apply { setPadding(dp(12f), dp(13f), dp(12f), dp(13f)); setOnClickListener {
-                val c = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)
-                if (c.isNullOrEmpty()) toast("Nothing to paste") else input.text.insert(input.selectionStart.coerceAtLeast(0), c)
-            } })
-            addView(Ui.text(context, "Clear", 15f, Ui.BLACK, true).apply { setPadding(dp(12f), dp(13f), 0, dp(13f)); setOnClickListener { input.setText("") } })
-        })
-        if (!v.hindi) {
-            col.addView(head("Add a sound"), lp(8f))
-            col.addView(chips(Expressions.SOUNDS.map { it to Expressions.label(it) }, null) { t -> input.text.insert(input.selectionStart.coerceAtLeast(0), " $t ") }, lp(8f))
-            col.addView(head("Expression"), lp(18f))
-            val holder = FrameLayout(this)
-            fun draw() { holder.removeAllViews(); holder.addView(chips(listOf("" to "None") + Expressions.DEFAULTS.map { it to Expressions.label(it) }, expression ?: v.expression) { expression = it; draw() }) }
-            draw()
-            col.addView(holder, lp(8f))
-        }
-        val stage = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(stage, lp(22f))
-        val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
-        var state = -1
-        fun draw() {
-            val j = job
-            val now = if (j != null) 1 else 0
-            if (state == now) return
-            state = now
-            stage.removeAllViews()
-            if (j != null) {
-                val ld = Loader(this).apply { style = prefs.getInt("loader", 0) }
-                val tx = Ui.text(this, j.stage, 16f, Ui.WHITE, true).apply { gravity = Gravity.CENTER }
-                val card = Ui.card(this, Ui.BLACK, Ui.BLACK).apply {
-                    addView(ld, LinearLayout.LayoutParams(MATCH_PARENT, dp(176f))); addView(tx, lp(10f))
-                    addView(LinearLayout(context).apply {
-                        gravity = Gravity.CENTER
-                        addView(Ui.text(context, "Change style", 15f, 0xFFBDBDBD.toInt(), true).apply { setPadding(dp(16f), dp(14f), dp(16f), dp(4f)); setOnClickListener { buzz(it); ld.style = (ld.style + 1) % Loader.STYLES.size; prefs.edit().putInt("loader", ld.style).apply() } })
-                        addView(Ui.text(context, "Cancel", 15f, Ui.WHITE, true).apply { setPadding(dp(16f), dp(14f), dp(16f), dp(4f)); setOnClickListener { j.cancelled = true; tx.text = "Stopping" } })
-                    })
-                }
-                stage.addView(card)
-                if (Ease.on) { card.scaleY = 0.32f; card.pivotY = 0f; card.animate().scaleY(1f).setDuration(420).setInterpolator(Ease.out).start() }
-                if (store.game) { stage.addView(head("While you wait"), lp(20f)); stage.addView(Pulse(this, store), lp(6f, h = dp(260f))) }
-                loader = ld; stageText = tx
-                scroll.post { scroll.smoothScrollTo(0, stage.top) }
-            } else {
-                loader = null; stageText = null
-                if (missing != null) {
-                    val k = Packs.all(this).first { it.id == missing }
-                    stage.addView(Ui.primary(this, "Get ${k.name}, ${mb(k.size)}").apply { setOnClickListener { want.add(missing); packagesPage() } })
-                } else stage.addView(Ui.primary(this, "Speak").apply { setOnClickListener { buzz(it); speak() } })
-                take?.let { stage.addView(result(it), lp(18f)) }
-            }
-        }
-        draw()
+    private fun studio(): View {
+        big = null
+        val j = job
+        val t = take
+        val v = if (j != null) working(j) else if (atPlayer && t != null) playerPage(t) else composer()
+        val mode = if (j != null) 1 else 0
         onTick = {
-            draw()
-            job?.let { loader?.percent = it.percent; if (!it.cancelled) stageText?.text = it.stage }
+            if ((job != null) != (mode == 1)) go(0, false)
+            else job?.let { x -> loader?.percent = x.percent; big?.progress = x.percent / 100f; percentText?.text = "${x.percent}%"; if (!x.cancelled) stageText?.text = x.stage }
+            if (mode == 0 && !atPlayer) big?.talk = playing != null
         }
-        return scroll
+        return v
     }
 
-    /** The finished recording: player, download, share, and the sound controls. */
-    private fun result(t: Store.Take): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val bytes = t.file.readBytes()
-        val wave = WavePlayer(this).apply { load(bytes) }
-        val btn = icon("play", "Play", 56f, 15f, Ui.WHITE) { playToggle(t) }.apply { background = Ui.box(context, Ui.BLACK, Ui.BLACK, 40f) }
-        val time = Ui.text(this, "", 13f, Ui.BLACK)
-        box.addView(LinearLayout(this).apply {
+    private var percentText: TextView? = null
+
+    private fun composer(): View {
+        val v = store.active()
+        val missing = Engine.needs(v, store.natural && store.canTalk(v)).firstOrNull { !Packs.has(this, it) }
+        paper(Ui.WHITE)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(carousel(v), LinearLayout.LayoutParams(MATCH_PARENT, sysTop + dp(290f)))
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22f), dp(14f), dp(22f), sysBottom + dp(96f)) }
+        val input = Ui.field(this, if (v.hindi) "यहाँ हिन्दी में लिखें…" else "Write what ${v.name} should say…", draft, 5).apply { textSize = 20f; background = null; setPadding(0, 0, 0, dp(8f)); onFocusChangeListener = null
+            if (Build.VERSION.SDK_INT >= 29) textCursorDrawable = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.ACCENT); setSize(dp(2.5f), dp(24f)) } }
+        val count = Ui.text(this, "", 13.5f)
+        fun tell() { val n = draft.trim().split(Regex("\\s+")).count { it.isNotEmpty() }; count.text = "$n ${if (n == 1) "word" else "words"} · ${(n / 2.4).toInt()} s" }
+        watch(input) { draft = it; tell() }
+        tell()
+        body.addView(input)
+        body.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1f)))
+        body.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(btn, LinearLayout.LayoutParams(dp(56f), dp(56f)))
-            addView(wave, LinearLayout.LayoutParams(0, dp(56f), 1f).apply { leftMargin = dp(14f) })
-        })
-        box.addView(time, lp(6f))
+            fun add(k: String, say: String, run: () -> Unit) = addView(icon(k, say) { run() }, LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { if (childCount == 0) leftMargin = -dp(12f) })
+            add("paste", "Paste") {
+                val c = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)
+                if (c.isNullOrEmpty()) toast("Nothing to paste") else input.text.insert(input.selectionStart.coerceAtLeast(0), c)
+            }
+            add("close", "Clear the text") { input.setText("") }
+            if (!v.hindi) add("face", "Delivery, expression and sounds") { deliverySheet(v) { tag -> input.text.insert(input.selectionStart.coerceAtLeast(0), " $tag ") } }
+            take?.let { add("wave", "Last recording") { atPlayer = true; go(0, false) } }
+            addView(count, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); count.gravity = Gravity.END
+        }, lp(4f))
+        if (!v.hindi) body.addView(delivery(v) { go(0, false) }, lp(10f))
+        body.addView(if (missing != null) {
+            val k = Packs.all(this).first { it.id == missing }
+            Ui.primary(this, "Get ${k.name}, ${mb(k.size)}").apply { setOnClickListener { want.add(missing); packagesPage() } }
+        } else Ui.primary(this, "").apply { text = android.text.SpannableString("▶︎   Speak").apply { setSpan(android.text.style.ForegroundColorSpan(v.color), 0, 1, 0) }; contentDescription = "Speak"; setOnClickListener { buzz(it); speak() } }, lp(16f))
+        col.addView(body)
+        return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
+    }
+
+    private fun delivery(v: Voice, done: () -> Unit) = segment(listOf("0" to "Reading", "1" to "Natural"), if (store.natural && store.canTalk(v)) "1" else "0") {
+        if (it == "1" && !store.canTalk(v)) toast("${v.name} was cloned in an older version. Clone it again to talk naturally.")
+        else { store.natural = it == "1"; done() }
+    }
+
+    private fun deliverySheet(v: Voice, insert: (String) -> Unit): Unit = sheet("Delivery") { col ->
+        val talk = store.natural && store.canTalk(v)
+        col.addView(delivery(v) { go(0, false); deliverySheet(v, insert) }, lp(10f))
+        if (talk) col.addView(slider("Calmness", 0, 100, 10, store.calm, { if (it < 30) "Lively" else if (it < 70) "Relaxed" else "Very calm" }) { store.calm = it }, lp(18f))
+        col.addView(head("Expression"), lp(18f))
+        val holder = FrameLayout(this)
+        fun draw() { holder.removeAllViews(); holder.addView(tiles((listOf("") + Expressions.DEFAULTS).map { tile(it) }, expression ?: v.expression) { expression = it; draw() }) }
+        draw()
+        col.addView(holder, lp(10f))
+        col.addView(head("Add a sound"), lp(18f))
+        col.addView(tiles(Expressions.SOUNDS.map { tile(it) }, null) { insert(it); closeSheet() }, lp(10f))
+    }
+
+    /** The chosen voice in the middle, its neighbours at the edges: swipe to change, tap to see everyone. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun carousel(v: Voice) = FrameLayout(this).apply {
+        setBackgroundColor(Tint.pale(v.color))
+        val all = store.voices()
+        val at = all.indexOfFirst { it.id == v.id }
+        fun near(k: Int) = all[Math.floorMod(at + k, all.size)]
+        val strip = FrameLayout(context)
+        val y = sysTop + dp(6f)
+        fun put(k: Int, size: Float, dx: Float, a: Float) = Ring(context).show(near(k), Tint.strong(near(k).color).let { if (k == 0) near(k).color else it }).also {
+            it.alpha = a
+            strip.addView(it, FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER_HORIZONTAL).apply { topMargin = y + dp((204f - size) / 2); leftMargin = dp(dx) })
+        }
+        put(-1, 126f, -186f, 0.55f); put(1, 126f, 186f, 0.55f)
+        big = put(0, 204f, 0f, 1f)
+        if (Ease.on) big!!.apply { scaleX = 0.9f; scaleY = 0.9f; animate().scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(Ease.out).start() }
+        addView(strip, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            addView(Ui.title(context, v.name, 27f).apply { gravity = Gravity.CENTER }); addView(Ui.text(context, v.about, 14f, 0xFF474747.toInt()).apply { gravity = Gravity.CENTER; maxLines = 1 })
+        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = y + dp(208f) })
+        contentDescription = "Voice: ${v.name}, ${v.about}. Tap to choose another, or swipe."
+        setOnClickListener { buzz(it); go(1) }
+        var x0 = 0f; var y0 = 0f; var drag = false
+        setOnTouchListener { s, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { x0 = e.rawX; y0 = e.rawY; drag = false; true }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - x0
+                    if (!drag && Math.abs(dx) > dp(10f) && Math.abs(dx) > Math.abs(e.rawY - y0)) { drag = true; s.parent.requestDisallowInterceptTouchEvent(true) }
+                    if (drag) strip.translationX = dx
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    val dx = e.rawX - x0
+                    if (!drag) { if (e.actionMasked == android.view.MotionEvent.ACTION_UP) s.performClick() }
+                    else if (Math.abs(dx) > dp(56f) && e.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        buzz(s); stopPlayer(); expression = null; store.activeId = near(if (dx < 0) 1 else -1).id
+                        if (Ease.on) strip.animate().translationX((if (dx < 0) -1 else 1) * dp(186f).toFloat()).setDuration(150).withEndAction { if (tab == 0 && !sub) go(0, false) }.start() else go(0, false)
+                    } else strip.animate().translationX(0f).setDuration(260).setInterpolator(Ease.out).start()
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private var gameFor: Job? = null
+
+    /** A small play button; the game appears only once it is tapped, and stays for that job. */
+    private fun game(j: Job? = null): View = FrameLayout(this).apply {
+        fun start() { removeAllViews(); addView(Football(context, store), FrameLayout.LayoutParams(MATCH_PARENT, dp(270f))) }
+        if (j != null && gameFor === j) start()
+        else addView(icon("play", "Play a game", 48f, 15f) { gameFor = j; start(); post { (page.getChildAt(0) as? ScrollView)?.fullScroll(View.FOCUS_DOWN) } }.apply { background = Ui.box(context, 0xA6FFFFFF.toInt(), 0x14000000, 24f) }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.CENTER_HORIZONTAL))
+    }
+
+    /** Making speech: the ring fills with the voice's colour, and there is a game to play. */
+    private fun working(j: Job): View {
+        val v = store.active()
+        val bg = Tint.pale(v.color, 0.86f)
+        paper(bg)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(18f), sysTop + dp(14f), dp(18f), sysBottom + dp(96f)) }
+        val style = prefs.getInt("loader", -1)
+        percentText = null
+        if (style < 0) {
+            big = Ring(this).show(v, Tint.strong(v.color)).apply { faint = (v.color and 0xFFFFFF) or 0x33000000; talk = true; progress = j.percent / 100f }
+            col.addView(big, LinearLayout.LayoutParams(dp(252f), dp(252f)))
+            percentText = Ui.title(this, "${j.percent}%", 58f).apply { fontFeatureSettings = "tnum"; includeFontPadding = false }
+            col.addView(percentText, lp(10f, WRAP_CONTENT))
+        } else {
+            val ld = Loader(this).apply { this.style = style; percent = j.percent }
+            loader = ld
+            col.addView(Ui.card(this, Ui.BLACK, Ui.BLACK).apply { addView(ld, LinearLayout.LayoutParams(MATCH_PARENT, dp(190f))) }, lp(14f))
+        }
+        val tx = Ui.text(this, j.stage, 16f, 0xFF474747.toInt(), true).apply { gravity = Gravity.CENTER }
+        stageText = tx
+        col.addView(tx, lp(6f))
+        col.addView(row(Ui.text(this, "Change style", 15f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; minHeight = dp(48f); background = Ui.box(context, 0xA6FFFFFF.toInt(), Ui.WHITE, 16f); setOnClickListener { buzz(it); prefs.edit().putInt("loader", if (style + 1 >= Loader.STYLES.size) -1 else style + 1).apply(); go(0, false) } },
+            Ui.text(this, "Cancel", 15f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; minHeight = dp(48f); background = Ui.box(context, 0xA6FFFFFF.toInt(), Ui.WHITE, 16f); setOnClickListener { j.cancelled = true; tx.text = "Stopping" } }), lp(12f))
+        col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        col.addView(game(j), lp(8f, h = WRAP_CONTENT))
+        return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
+    }
+
+    /** The finished recording on a glass panel over the voice's colour. */
+    private fun playerPage(t: Store.Take): View {
+        val v = store.voices().firstOrNull { it.name == t.voice } ?: store.active()
+        paper(v.color)
+        val frame = FrameLayout(this)
+        val back = FrameLayout(this).apply { setBackgroundColor(v.color) }
+        val on = if (Tint.dark(v.color)) Ui.WHITE else Ui.BLACK
+        back.addView(Ring(this).show(v, (on and 0xFFFFFF) or 0x30000000, null, " ").apply { getChildAt(0).alpha = 0f }, FrameLayout.LayoutParams(dp(620f), dp(620f), Gravity.CENTER_HORIZONTAL).apply { topMargin = sysTop + dp(300f); leftMargin = -dp(120f); rightMargin = -dp(120f) })
+        val ring = Ring(this).show(v, (on and 0xFFFFFF) or 0xD8000000.toInt())
+        back.addView(ring, FrameLayout.LayoutParams(dp(226f), dp(226f), Gravity.CENTER_HORIZONTAL).apply { topMargin = sysTop + dp(30f) })
+        frame.addView(back, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22f), dp(20f), dp(22f), dp(20f)) }
+        box.addView(Ui.title(this, t.voice, 26f))
+        box.addView(Ui.text(this, t.text, 14.5f, 0xFF3A3A3A.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(2f))
+        val bytes = t.file.readBytes()
+        val ink = Tint.strong(v.color)
+        val wave = WavePlayer(this).apply { color = ink; load(bytes) }
+        box.addView(wave, lp(16f, h = dp(84f)))
+        val now = Ui.text(this, "", 13f, 0xFF3A3A3A.toInt()); val end = Ui.text(this, "", 13f, 0xFF3A3A3A.toInt()).apply { gravity = Gravity.END }
+        box.addView(row(now, end), lp(6f))
+        val btn = icon("play", "Play", 80f, 24f, Ui.WHITE) { playToggle(t) }.apply { background = Ui.box(context, Ui.BLACK, Ui.BLACK, 40f) }
+        fun side(k: String, say: String, run: () -> Unit) = icon(k, say, 56f, 16f) { run() }.apply { background = Ui.box(context, 0xA6FFFFFF.toInt(), 0x00FFFFFF, 20f) }
+        box.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            fun gap(x: View, s: Float) = addView(x, LinearLayout.LayoutParams(dp(s), dp(s)).apply { leftMargin = dp(7f); rightMargin = dp(7f) })
+            gap(side("share", "Share") { share(t) }, 54f); gap(side("settings", "Sound") { soundPage(t) }, 54f); gap(btn, 80f); gap(side("download", "Download") { download(t) }, 54f); gap(side("edit", "Write something else") { atPlayer = false; stopPlayer(); go(0, false) }, 54f)
+        }, lp(16f))
+        if (takeNote.isNotEmpty()) box.addView(Ui.text(this, takeNote, 13.5f, Ui.BLACK), lp(12f))
+        val glass = Glass(this, back, 34f, 0x8CFFFFFF.toInt()).apply { addView(box) }
+        frame.addView(glass, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(14f), sysTop + dp(278f), dp(14f), 0) })
         wave.onSeek = { f -> if (playing != t.file.path) playToggle(t); player?.let { it.seekTo((it.duration * f).toInt()) } }
-        val old = onTick
         fun clock(ms: Int) = "%d:%02d".format(ms / 60000, ms / 1000 % 60)
         box.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             val r = object : Runnable { override fun run() {
                 val p = player
-                if (p != null && playing == t.file.path) { try { wave.position = p.currentPosition / p.duration.coerceAtLeast(1).toFloat(); btn.set(if (p.isPlaying) "pause" else "play"); time.text = "${clock(p.currentPosition)} / ${clock(p.duration)}" } catch (_: IllegalStateException) { } }
-                else { btn.set("play"); time.text = "${t.voice} · ${clock((t.seconds * 1000).toInt())}" }
+                if (p != null && playing == t.file.path) { try { wave.position = p.currentPosition / p.duration.coerceAtLeast(1).toFloat(); btn.set(if (p.isPlaying) "pause" else "play"); ring.talk = p.isPlaying; now.text = clock(p.currentPosition); end.text = clock(p.duration) } catch (_: IllegalStateException) { } }
+                else { btn.set("play"); ring.talk = false; now.text = clock(0); end.text = clock((t.seconds * 1000).toInt()) }
                 box.postDelayed(this, 60)
             } }
             override fun onViewAttachedToWindow(v: View) { r.run() }
             override fun onViewDetachedFromWindow(v: View) { box.removeCallbacks(r) }
         })
-        onTick = old
-        box.addView(Ui.primary(this, "Download").apply { setOnClickListener { buzz(it); download(t) } }, lp(12f))
-        box.addView(row(Ui.secondary(this, "Share").apply { setOnClickListener { share(t) } }, Ui.secondary(this, "Sound").apply { setOnClickListener { buzz(it); soundPage(t) } }), lp(10f))
-        if (takeNote.isNotEmpty()) box.addView(Ui.text(this, takeNote, 13f), lp(10f))
-        return box
+        return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
     }
 
     private fun speak() {
@@ -501,18 +662,12 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         thread {
             try {
-                val t0 = System.nanoTime()
-                val raw = Engine.speak(applicationContext, store, v, text, expr, j)
+                val raw = Engine.speak(applicationContext, store, v, text, expr, store.natural, store.calm, j)
                 val wav = Engine.wav(Engine.finish(applicationContext, raw, store.tone, j))
                 val t = store.addTake(wav, raw, v.name, text)
-                val secs = (System.nanoTime() - t0) / 1e9
                 ui.post {
-                    take = t
-                    takeNote = "%.1f s of speech made in %.0f s. ".format(t.seconds, secs) + when {
-                        v.hindi || !store.check || !Packs.has(this, "check") -> ""
-                        j.unsure == 0 -> "Every word checked."
-                        else -> "${j.unsure} part(s) may have a wrong word; names and unusual words can be misheard."
-                    }
+                    take = t; atPlayer = true
+                    takeNote = if (j.unsure == 0) "" else "${j.unsure} part(s) may have a wrong word."
                     if (store.autoplay && !isFinishing) playToggle(t)
                 }
             } catch (e: Throwable) { fail("Could not make the speech", e) }
@@ -534,7 +689,7 @@ class MainActivity : Activity() {
     private fun preview(v: Voice) {
         stopPlayer()
         try {
-            val fd = assets.openFd("previews/${v.id}.ogg")
+            val fd = assets.openFd("previews/${v.id}${if (store.natural && v.builtIn && !v.hindi) "_n" else ""}.ogg")
             player = MediaPlayer().apply { setDataSource(fd.fileDescriptor, fd.startOffset, fd.length); prepare(); start(); setOnCompletionListener { stopPlayer() } }
             fd.close()
             playing = "preview:${v.id}"
@@ -574,13 +729,13 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- sound
 
     private fun soundPage(t: Store.Take?) {
-        val p = page("Sound", if (t != null) "Change how this recording sounds, then listen. New speech uses the same settings." else "How every new recording sounds.", true)
+        val p = page("Sound", back = true)
         val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         p.col.addView(holder, lp(12f))
         fun draw() {
             holder.removeAllViews()
             val tn = store.tone
-            holder.addView(chips(Tone.PRESETS.map { it.first to it.first }, Tone.PRESETS.firstOrNull { it.second == tn }?.first) { n -> store.tone = Tone.PRESETS.first { it.first == n }.second; draw() }, lp(6f))
+            holder.addView(tabsRow(Tone.PRESETS.map { it.first to it.first }, Tone.PRESETS.firstOrNull { it.second == tn }?.first) { n -> store.tone = Tone.PRESETS.first { it.first == n }.second; draw() }, lp(6f))
             fun add(v: View) = holder.addView(v, lp(16f))
             add(slider("Noise removal", 0, 100, 5, tn.noise, { if (it == 0) "Off" else "$it%" }) { store.tone = store.tone.copy(noise = it) })
             add(slider("Clarity", 0, 100, 5, tn.clarity, { "$it%" }) { store.tone = store.tone.copy(clarity = it) })
@@ -588,7 +743,6 @@ class MainActivity : Activity() {
             add(slider("Brightness", -100, 100, 10, tn.bright, { if (it > 0) "+$it" else "$it" }) { store.tone = store.tone.copy(bright = it) })
             add(slider("Speed", 60, 160, 5, tn.speed, { "%.2f×".format(it / 100.0) }) { store.tone = store.tone.copy(speed = it) })
             add(slider("Loudness", -28, -10, 1, tn.loudness, { "$it LUFS" }) { store.tone = store.tone.copy(loudness = it) })
-            holder.addView(Ui.text(this, "Noise removal at 70% measured cleanest without touching the voice. Very high values can thin it.", 13f), lp(8f))
             val raw = t?.let { store.raw(it) }
             if (t != null) holder.addView(Ui.primary(this, if (raw == null) "Too old to change" else "Apply and listen").apply {
                 isEnabled = raw != null
@@ -601,7 +755,7 @@ class MainActivity : Activity() {
                         try {
                             val w = Engine.wav(Engine.finish(applicationContext, raw!!, store.tone, j))
                             t.file.writeBytes(w)
-                            ui.post { stopPlayer(); take = t; playToggle(t) }
+                            ui.post { stopPlayer(); take = t; atPlayer = true; playToggle(t) }
                         } catch (e: Throwable) { fail("Could not change the sound", e) }
                         ui.post { job = null; isEnabled = true; text = "Apply and listen" }
                     }
@@ -619,40 +773,72 @@ class MainActivity : Activity() {
 
     private fun voicesPage(): View {
         val p = page("Voices")
-        p.col.addView(Ui.primary(this, "Add your own voice").apply { setOnClickListener { buzz(it); open(addVoicePage()) } }, lp(14f))
-        val search = Ui.field(this, "Search by name or accent", query)
-        p.col.addView(search, lp(12f))
-        val chipBox = FrameLayout(this)
-        p.col.addView(chipBox, lp(12f))
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        p.col.addView(list, lp(8f))
+        (p.col.getChildAt(0) as LinearLayout).apply {
+            (getChildAt(0).layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f }
+            addView(icon("find", "Search") { searching = !searching; if (!searching) query = ""; go(1, false) }, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            addView(icon("plus", "Add your own voice") { open(addVoicePage()) }, LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { rightMargin = -dp(12f) })
+        }
+        val tabBox = FrameLayout(this)
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun draw(animate: Boolean) {
             val vs = store.voices()
             val groups = listOf("All", "Favourites") + vs.map { it.group }.distinct()
-            chipBox.removeAllViews()
-            chipBox.addView(chips(groups.map { it to it }, filter) { filter = it; draw(true) })
-            list.removeAllViews()
+            if (filter !in groups) filter = "All"
+            tabBox.removeAllViews()
+            tabBox.addView(tabsRow(groups.map { it to it }, filter) { filter = it; draw(true) })
+            grid.removeAllViews()
             val active = store.active().id
             val shown = vs.filter { (filter == "All" || (filter == "Favourites" && it.fav) || it.group == filter) && (query.isBlank() || "${it.name} ${it.about} ${it.group}".contains(query.trim(), true)) }
-            if (shown.isEmpty()) list.addView(Ui.text(this, if (filter == "Favourites") "No favourites yet. Tap the star on a voice." else "No voice matches. Try another word.", 15f), lp(20f))
-            for ((i, v) in shown.withIndex()) list.addView(LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10f), dp(8f), 0, dp(8f))
-                background = Ui.box(context, if (v.id == active) Ui.SOFT else Ui.WHITE, if (v.id == active) Ui.SOFT else Ui.WHITE)
-                addView(Avatar(context).show(v.name, v.glyph, v.photo).apply { selectedRing = v.id == active }, LinearLayout.LayoutParams(dp(50f), dp(50f)))
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL; setPadding(dp(14f), 0, 0, 0)
-                    addView(Ui.text(context, v.name, 17f, Ui.BLACK, true)); addView(Ui.text(context, v.about, 13.5f))
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                if (v.builtIn) addView(icon("play", "Hear ${v.name}", 46f, 12f) { if (playing == "preview:${v.id}") stopPlayer() else preview(v) }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
-                addView(icon("star", "Favourite ${v.name}", 46f, 12f) { store.toggleFav(v.id); it.on = !it.on }.apply { on = v.fav }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
-                addView(icon("edit", "Edit ${v.name}", 46f, 12f) { open(editPage(v)) }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
-                contentDescription = "${v.name}, ${v.about}"
-                setOnClickListener { buzz(it); stopPlayer(); store.activeId = v.id; expression = null; go(0) }
-            }.also { if (animate) stagger(it, i) }, lp(4f))
+            if (shown.isEmpty()) grid.addView(Ui.text(this, if (filter == "Favourites") "No favourites yet." else "No voice matches.", 15f), lp(20f))
+            for ((k, three) in shown.chunked(3).withIndex()) grid.addView(LinearLayout(this).apply {
+                isBaselineAligned = false
+                for (j in 0..2) {
+                    val v = three.getOrNull(j)
+                    addView(if (v == null) View(context) else FrameLayout(context).apply {
+                        isFocusable = true; contentDescription = "${v.name}, ${v.about}" + if (v.id == active) ", chosen" else ""
+                        background = Ui.box(context, if (v.id == active) Tint.pale(v.color) else 0, 0, 24f); setPadding(dp(4f), dp(8f), dp(4f), dp(10f))
+                        addView(LinearLayout(context).apply {
+                            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                            addView(Ring(context).show(v), LinearLayout.LayoutParams(dp(100f), dp(100f)))
+                            addView(Ui.text(context, v.name, 15f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(4f))
+                            addView(Ui.text(context, v.about.substringBefore(" · ").substringAfterLast(", "), 12.5f).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+                        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                        if (v.fav) addView(Icon(context, "star"), FrameLayout.LayoutParams(dp(18f), dp(18f), Gravity.TOP or Gravity.END))
+                        Ui.press(this); setOnClickListener { buzz(it); voiceSheet(v) }
+                    }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }
+            }.also { if (animate) stagger(it, k) }, lp(6f))
         }
-        watch(search) { query = it; draw(false) }
+        if (searching) {
+            val search = Ui.field(this, "Name or accent", query)
+            p.col.addView(search, lp(10f))
+            watch(search) { query = it; draw(false) }
+            search.post { search.requestFocus() }
+        }
+        p.col.addView(tabBox, lp(6f))
+        p.col.addView(grid, lp(10f))
         draw(true)
         return p.view
+    }
+
+    private var searching = false
+
+    private fun voiceSheet(v: Voice) = sheet(v.name) { col ->
+        val ring = Ring(this).show(v)
+        (col.getChildAt(0) as LinearLayout).apply {
+            addView(icon("star", "Favourite ${v.name}") { store.toggleFav(v.id); it.on = !it.on; if (tab == 1 && !sub) { val y = (page.getChildAt(0) as? ScrollView)?.scrollY ?: 0; val s = sheet; sheet = null; go(1, false); sheet = s; tabs.visibility = View.GONE; (page.getChildAt(0) as? ScrollView)?.let { q -> q.post { q.scrollTo(0, y) } } } }.apply { on = v.fav }, 1, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+            addView(icon("edit", "Edit ${v.name}") { open(editPage(v)) }, 2, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+        }
+        col.addView(Ui.text(this, v.about, 15f, 0xFF3A3A3A.toInt()))
+        col.addView(ring, LinearLayout.LayoutParams(dp(190f), dp(190f)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(8f) })
+        val key = "preview:${v.id}"
+        ring.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            val r = object : Runnable { override fun run() { ring.talk = playing == key; ring.postDelayed(this, 120) } }
+            override fun onViewAttachedToWindow(x: View) { r.run() }
+            override fun onViewDetachedFromWindow(x: View) { ring.removeCallbacks(r); if (playing == key) stopPlayer() }
+        })
+        if (v.builtIn) { ring.isFocusable = true; ring.contentDescription = "Hear ${v.name}"; ring.setOnClickListener { if (playing == key) stopPlayer() else preview(v) }; preview(v) }
+        col.addView(Ui.primary(this, "Use ${v.name}").apply { setOnClickListener { buzz(it); stopPlayer(); store.activeId = v.id; expression = null; atPlayer = false; go(0) } }, lp(14f))
     }
 
     private var photoFor: String? = null
@@ -664,23 +850,22 @@ class MainActivity : Activity() {
         var expr = v.expression
         val name = Ui.field(this, "Voice name", v.name)
         val about = Ui.field(this, "Short description", v.about)
-        val av = Avatar(this).show(v.name, glyph, v.photo)
-        fun redraw() { av.show(name.text.toString(), glyph, store.photoFile(v.id).takeIf { it.exists() }); if (Ease.on) { av.scaleX = 0.86f; av.scaleY = 0.86f; av.animate().scaleX(1f).scaleY(1f).setDuration(360).setInterpolator(Ease.out).start() } }
-        p.col.addView(av, LinearLayout.LayoutParams(dp(104f), dp(104f)).apply { topMargin = dp(10f); gravity = Gravity.CENTER_HORIZONTAL })
+        val av = Ring(this).show(v)
+        fun redraw() { av.show(v, v.color, store.photoFile(v.id).takeIf { it.exists() } ?: "avatars/${v.id}.webp".takeIf { v.builtIn }, glyph, name.text.toString()); if (Ease.on) { av.scaleX = 0.86f; av.scaleY = 0.86f; av.animate().scaleX(1f).scaleY(1f).setDuration(360).setInterpolator(Ease.out).start() } }
+        p.col.addView(av, LinearLayout.LayoutParams(dp(150f), dp(150f)).apply { topMargin = dp(10f); gravity = Gravity.CENTER_HORIZONTAL })
         p.col.addView(row(Ui.secondary(this, "Choose photo").apply { setOnClickListener { photoFor = v.id; photoDone = { redraw() }; pick("image/*", 2) } },
             Ui.secondary(this, "Remove photo").apply { setOnClickListener { store.photoFile(v.id).delete(); redraw() } }), lp(16f))
         p.col.addView(head("Or pick a symbol"), lp(20f))
         val symbols = FrameLayout(this)
-        fun symbolRow() { symbols.removeAllViews(); symbols.addView(chips(listOf("" to "Initial") + listOf("★", "♪", "☾", "✦", "●", "▲", "◆", "♛", "✿", "∞").map { it to it }, glyph) { glyph = it; redraw(); symbolRow() }) }
+        fun symbolRow() { symbols.removeAllViews(); symbols.addView(tabsRow(listOf("" to if (v.builtIn) "Icon" else "Initial") + listOf("★", "♪", "☾", "✦", "●", "▲", "◆", "♛", "✿", "∞").map { it to it }, glyph) { glyph = it; redraw(); symbolRow() }) }
         symbolRow()
         p.col.addView(symbols, lp(8f))
         p.col.addView(head("Name"), lp(20f)); p.col.addView(name, lp(8f))
         p.col.addView(head("Description"), lp(18f)); p.col.addView(about, lp(8f))
         if (!v.hindi) {
             p.col.addView(head("Default expression"), lp(18f))
-            p.col.addView(Ui.text(this, "Used every time this voice speaks, unless you choose another in Studio. Moods are subtle; sounds open the speech.", 14f), lp(2f))
             val moods = FrameLayout(this)
-            fun moodRow() { moods.removeAllViews(); moods.addView(chips(listOf("" to "None") + Expressions.DEFAULTS.map { it to Expressions.label(it) }, expr) { expr = it; moodRow() }) }
+            fun moodRow() { moods.removeAllViews(); moods.addView(tiles((listOf("") + Expressions.DEFAULTS).map { tile(it) }, expr) { expr = it; moodRow() }) }
             moodRow()
             p.col.addView(moods, lp(8f))
         }
@@ -706,7 +891,7 @@ class MainActivity : Activity() {
     private var consent = false
 
     private fun addVoicePage(): View {
-        val p = page("Add your voice", "Use 10 to 20 seconds of one person speaking. Background noise is cleaned for you, but a quiet room is best.", true)
+        val p = page("Add your voice", "10 to 20 seconds, one person speaking.", true)
         if (!Packs.has(this, "clone") || !Packs.has(this, "core")) {
             p.col.addView(Ui.text(this, "Cloning needs two packages that are not installed yet.", 16f, Ui.BLACK), lp(20f))
             p.col.addView(Ui.primary(this, "Open packages").apply { setOnClickListener { want.add("core"); want.add("clone"); packagesPage() } }, lp(16f))
@@ -738,7 +923,7 @@ class MainActivity : Activity() {
         }
         p.col.addView(CheckBox(this).apply {
             text = "This is my own voice, or I have this person's clear permission to clone it."; textSize = 15f; minimumHeight = dp(48f)
-            setTextColor(Ui.BLACK); buttonTintList = ColorStateList.valueOf(Ui.BLACK); isChecked = consent
+            setTextColor(Ui.BLACK); buttonTintList = ColorStateList.valueOf(Ui.ACCENT); isChecked = consent
             setOnCheckedChangeListener { _, on -> consent = on }
         }, lp(16f))
         p.col.addView(Ui.primary(this, "Create voice").apply { setOnClickListener {
@@ -752,7 +937,6 @@ class MainActivity : Activity() {
                 else -> createVoice(src, newName.trim().take(40))
             }
         } }, lp(18f))
-        p.col.addView(Ui.text(this, "The sample stays on this phone.", 14f), lp(12f))
         return p.view
     }
 
@@ -785,11 +969,12 @@ class MainActivity : Activity() {
     private fun createVoice(src: Uri, name: String) {
         val j = Job()
         job = j
-        val ld = Loader(this).apply { style = prefs.getInt("loader", 0) }
+        val ld = Loader(this).apply { style = prefs.getInt("loader", 0).coerceAtLeast(0) }
         val tx = Ui.text(this, j.stage, 16f, Ui.WHITE, true).apply { gravity = Gravity.CENTER }
         val p = page("Learning $name", "Keep the app open.")
         p.col.addView(Ui.card(this, Ui.BLACK, Ui.BLACK).apply { addView(ld, LinearLayout.LayoutParams(MATCH_PARENT, dp(190f))); addView(tx, lp(10f)) }, lp(18f))
-        if (store.game) p.col.addView(Pulse(this, store), lp(20f, h = dp(280f)))
+        p.col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        p.col.addView(game(), lp(20f, h = WRAP_CONTENT))
         open(p.view)
         onTick = { ld.percent = j.percent; tx.text = j.stage }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -839,43 +1024,43 @@ class MainActivity : Activity() {
     // ---------------------------------------------------------------- library
 
     private fun libraryPage(): View {
-        val p = page("Library", "Your last 30 recordings.")
+        val p = page("Library")
         val list = store.history()
         if (list.isEmpty()) {
-            p.col.addView(Ui.text(this, "Nothing here yet. What you make in Studio is kept here.", 16f), lp(20f))
+            p.col.addView(Ui.text(this, "Nothing here yet.", 16f), lp(20f))
             p.col.addView(Ui.primary(this, "Go to Studio").apply { setOnClickListener { go(0) } }, lp(18f))
         }
         for ((i, t) in list.withIndex()) p.col.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(0, dp(14f), 0, dp(6f))
+            orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(14f), dp(8f), dp(4f)); background = Ui.box(context, Ui.WHITE, Ui.WHITE, 22f)
+            setOnClickListener { take = t; takeNote = ""; atPlayer = true; go(0) }
             addView(Ui.text(context, t.text, 16f, Ui.BLACK).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
+                store.voices().firstOrNull { it.name == t.voice }?.let { v -> addView(Avatar(context).apply { tint = v.color }.show(v.name, v.glyph, v.photo), LinearLayout.LayoutParams(dp(30f), dp(30f)).apply { rightMargin = dp(10f) }) }
                 addView(Ui.text(context, "${t.voice} · ${"%.0f".format(t.seconds)} s", 14f), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 addView(icon("play", "Play", 46f, 12f) { ic -> playToggle(t); ic.set(if (player?.isPlaying == true && playing == t.file.path) "pause" else "play"); player?.setOnCompletionListener { ic.set("play") } }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
                 addView(icon("download", "Download", 46f, 12f) { download(t) }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
                 addView(icon("share", "Share", 46f, 12f) { share(t) }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
                 addView(icon("trash", "Delete", 46f, 12f) { ask("Delete this recording?", "It is removed from the app. Copies you downloaded stay.", "Delete") { stopPlayer(); store.deleteTake(t); if (take?.file == t.file) take = null; go(2) } }, LinearLayout.LayoutParams(dp(46f), dp(48f)))
             })
-            addView(View(context).apply { setBackgroundColor(Ui.LINE) }, lp(6f, h = 1))
-        }.also { stagger(it, i) })
+        }.also { stagger(it, i) }, lp(if (i == 0) 14f else 10f))
         return p.view
     }
 
     // ---------------------------------------------------------------- API
 
     private fun apiPage(): View {
-        val p = page("API", "Let your computers, phones and AI agents speak with these voices, several at once.")
+        val p = page("API")
         val on = ApiService.running
         val ink = if (on) Ui.WHITE else Ui.BLACK
         val ips = ApiService.addresses()
         val live = Ui.text(this, "", 14f, if (on) 0xFFC8C8C8.toInt() else Ui.GREY)
-        p.col.addView(Ui.card(this, if (on) Ui.BLACK else Ui.SOFT, if (on) Ui.BLACK else Ui.SOFT).apply {
+        p.col.addView(Ui.card(this, if (on) Ui.BLACK else Ui.WHITE, if (on) Ui.BLACK else Ui.WHITE).apply {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(Ui.text(context, if (on) "API is on" else "API is off", 20f, ink, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(Switch(context).apply {
-                    isChecked = on; contentDescription = "Turn the API on or off"; minimumHeight = dp(48f)
-                    thumbTintList = ColorStateList.valueOf(if (on) Ui.WHITE else Ui.BLACK); trackTintList = ColorStateList.valueOf(0xFF8A8A8A.toInt())
+                addView(Toggle(context).apply {
+                    isChecked = on; contentDescription = "Turn the API on or off"
                     setOnCheckedChangeListener { _, v ->
                         val i = Intent(context, ApiService::class.java)
                         if (v) { if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 8); startForegroundService(i) } else stopService(i)
@@ -884,13 +1069,13 @@ class MainActivity : Activity() {
                 })
             })
             if (on) for (ip in ips.ifEmpty { listOf("") }) addView(Ui.text(context, if (ip.isEmpty()) "Connect to Wi-Fi or turn on the hotspot to get an address." else "http://$ip:${ApiService.PORT}", 17f, ink, true).apply { setTextIsSelectable(true) }, lp(6f))
-            else addView(Ui.text(context, ApiService.error ?: "Turn it on, then create a key for each device.", 15f, ink), lp(4f))
-            addView(live, lp(6f))
+            else ApiService.error?.let { addView(Ui.text(context, it, 15f, ink), lp(4f)) }
+            if (on) addView(live, lp(6f))
         }, lp(16f))
         onTick = { live.text = if (on) "${ApiService.served} made · ${ApiService.waiting.get()} in line" else "" }
         p.col.addView(head("Keys"), lp(26f))
         val list = keys.list()
-        if (list.isEmpty()) p.col.addView(Ui.text(this, "No keys yet. Make one per device, so you can revoke one without touching the others.", 15f), lp(4f))
+        if (list.isEmpty()) p.col.addView(Ui.text(this, "No keys yet.", 15f), lp(4f))
         for (k in list) p.col.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(Ui.text(context, k.name, 16f, Ui.BLACK, true)); addView(Ui.text(context, k.hint, 14f)) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -899,12 +1084,10 @@ class MainActivity : Activity() {
         p.col.addView(Ui.primary(this, "Create a key").apply { setOnClickListener { newKey() } }, lp(14f))
         p.col.addView(head("On another device"), lp(28f))
         val base = "http://${ips.firstOrNull() ?: "PHONE-IP"}:${ApiService.PORT}"
-        p.col.addView(Ui.text(this, "Open $base in any browser to try it. For code and AI agents:", 15f), lp(4f))
         val sample = "curl $base/v1/speech \\\n  -H \"Authorization: Bearer YOUR_KEY\" \\\n  -d '{\"text\":\"Hello\",\"voice\":\"${store.active().id}\"}' \\\n  -o hello.wav"
-        p.col.addView(Ui.card(this, Ui.SOFT, Ui.SOFT).apply { addView(TextView(context).apply { text = sample; typeface = android.graphics.Typeface.MONOSPACE; textSize = 12.5f; setTextColor(Ui.BLACK); setTextIsSelectable(true) }) }, lp(10f))
+        p.col.addView(Ui.card(this, Ui.WHITE, Ui.WHITE).apply { addView(TextView(context).apply { text = sample; typeface = android.graphics.Typeface.MONOSPACE; textSize = 12.5f; setTextColor(Ui.BLACK); setTextIsSelectable(true) }) }, lp(10f))
         p.col.addView(row(Ui.secondary(this, "Copy example").apply { setOnClickListener { copy(sample, false) } }, Ui.secondary(this, "Copy address").apply { setOnClickListener { copy(base, false) } }), lp(10f))
-        p.col.addView(Ui.text(this, "POST /v1/jobs returns at once with an id; GET /v1/jobs/ID gives the percent, and /v1/jobs/ID/audio the result. Tools made for the OpenAI speech API can use $base/v1 with response_format wav.\n\n" +
-            "Requests wait in line, up to ${ApiService.MAX_WAITING} at once. Devices must be on the same Wi-Fi, on this phone's hotspot, or on the same private VPN. The connection is not encrypted, so use networks you trust.", 14f), lp(14f))
+        p.col.addView(Ui.text(this, "Not encrypted. Use a network you trust.", 13f), lp(10f))
         return p.view
     }
 
@@ -927,40 +1110,45 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- settings
 
+    /** Redraw without losing the place on the page. */
+    private fun keep(run: () -> Unit) {
+        val y = (page.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        run()
+        (page.getChildAt(0) as? ScrollView)?.let { it.post { it.scrollTo(0, y) } }
+    }
+
     private fun settingsPage(): View {
         val p = page("Settings")
-        fun link(title: String, note: String, run: () -> Unit) = p.col.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(0, dp(14f), 0, dp(14f)); background = Ui.box(context, Ui.WHITE, Ui.WHITE, 8f)
-            addView(Ui.text(context, title, 17f, Ui.BLACK, true)); addView(Ui.text(context, note, 14f))
-            setOnClickListener { buzz(it); run() }
-        })
-        link("Sound", "Noise, clarity, bass, brightness, speed, loudness") { soundPage(null) }
-        link("Packages", Packs.all(this).count { Packs.installed(this, it) }.toString() + " of ${Packs.all(this).size} installed") { packagesPage() }
-        p.col.addView(head("Speaking"), lp(18f))
-        p.col.addView(chips(listOf("0" to "Steady", "1" to "Expressive"), store.mode.toString()) { store.mode = it.toInt(); go(4) }, lp(8f))
-        p.col.addView(slider("Pause between sentences", 0, 800, 50, store.pauseMs, { "$it ms" }) { store.pauseMs = it }, lp(16f))
-        p.col.addView(toggle("Check every word", "Listens back and redoes lines with wrong or missing words", store.check) { store.check = it })
-        p.col.addView(toggle("Play when ready", "Starts playing as soon as speech is made", store.autoplay) { store.autoplay = it })
-        p.col.addView(head("Feel"), lp(18f))
-        p.col.addView(Ui.text(this, "Loading style", 15f, Ui.BLACK), lp(6f))
-        val demo = Loader(this).apply { style = prefs.getInt("loader", 0) }
-        p.col.addView(chips(Loader.STYLES.mapIndexed { i, s -> "$i" to s }, "${demo.style}") { prefs.edit().putInt("loader", it.toInt()).apply(); go(4) }, lp(6f))
-        p.col.addView(Ui.card(this, Ui.BLACK, Ui.BLACK).apply { addView(demo, LinearLayout.LayoutParams(MATCH_PARENT, dp(150f))) }, lp(10f))
+        fun end(s: String) = Ui.text(this, s, 14.5f)
+        group(p.col,
+            item("wave", 0xFFFF6B6B, "Sound", end("")) { soundPage(null) },
+            item("box", 0xFF5E60CE, "Packages", end("${Packs.all(this).count { Packs.installed(this, it) }} of ${Packs.all(this).size}")) { packagesPage() })
+        group(p.col,
+            switchItem("check", 0xFF1FA08F, "Check every word", store.check) { store.check = it },
+            switchItem("play", 0xFFE99A00, "Play when ready", store.autoplay) { store.autoplay = it },
+            switchItem("buzz", 0xFFD6409F, "Vibration", store.haptics) { store.haptics = it })
+        fun block(title: String, v: View) = p.col.addView(Ui.card(this, Ui.WHITE, Ui.WHITE).apply { if (title.isNotEmpty()) addView(head(title)); addView(v, lp(if (title.isEmpty()) 0f else 8f)) }, lp(16f))
+        block("Reading style", segment(listOf("0" to "Steady", "1" to "Expressive"), store.mode.toString()) { store.mode = it.toInt(); keep { go(4, false) } })
+        block("", slider("Pause between sentences", 0, 800, 50, store.pauseMs, { "$it ms" }) { store.pauseMs = it })
+        block("Loading style", tabsRow(listOf("-1" to "Voice ring") + Loader.STYLES.mapIndexed { i, s -> "$i" to s }, "${prefs.getInt("loader", -1)}") { prefs.edit().putInt("loader", it.toInt()).apply(); keep { go(4, false) } })
+        val st = prefs.getInt("loader", -1)
         var t = 0
-        onTick = { t = (t + 1) % 130; demo.percent = minOf(t, 100) }
-        p.col.addView(toggle("Game while waiting", "Pulse: tap when the ring meets the circle", store.game) { store.game = it })
-        p.col.addView(toggle("Vibration", "Small taps on buttons", store.haptics) { store.haptics = it })
-        p.col.addView(head("More"), lp(18f))
-        link("Free memory", "Unloads the voice engine until you speak again") { thread { Engine.free(); ui.post { toast("Unloaded") } } }
-        link("Download address", Packs.baseUrl(this).ifEmpty { "Not set" }) {
+        if (st >= 0) {
+            val demo = Loader(this).apply { style = st }
+            p.col.addView(Ui.card(this, Ui.BLACK, Ui.BLACK).apply { addView(demo, LinearLayout.LayoutParams(MATCH_PARENT, dp(150f))) }, lp(10f))
+            onTick = { t = (t + 1) % 130; demo.percent = minOf(t, 100) }
+        }
+        group(p.col,
+            item("close", 0xFF43AA8B, "Free memory", null) { thread { Engine.free(); ui.post { toast("Unloaded") } } },
+            item("link", 0xFF5B8DEF, "Download address", null) {
             val f = Ui.field(this, "https://…", Packs.baseUrl(this))
             val wrap = FrameLayout(this).apply { setPadding(dp(22f), dp(10f), dp(22f), 0); addView(f) }
             AlertDialog.Builder(this).setTitle("Where packages come from").setMessage("Files are only accepted when their checksum matches this app.").setView(wrap)
                 .setPositiveButton("Save") { _, _ -> f.text.toString().trim().let { if (it.isEmpty() || it.startsWith("https://") || it.startsWith("http://")) Packs.setBaseUrl(this, it.ifEmpty { null }) else toast("Start with https://") }; go(4) }.setNegativeButton("Cancel", null).show()
-        }
-        link("Delete all my voices", "Removes every cloned voice from this phone") { ask("Delete all your voices?", "Every cloned voice is removed. This cannot be undone.", "Delete all") { store.voices().filter { !it.builtIn }.forEach { store.delete(it) }; toast("Deleted") } }
-        link("Credits and licences", "Models, voices and fonts") { AlertDialog.Builder(this).setTitle("Credits").setMessage(Assets.lines(this, "credits.txt").joinToString("\n")).setPositiveButton("OK", null).show() }
-        p.col.addView(Ui.text(this, "Speech is made on this phone. Your text and samples are not sent to any server. Made by Ayush.", 14f), lp(18f))
+            },
+            item("info", 0xFF8A8A8A, "Credits and licences", null) { AlertDialog.Builder(this).setTitle("Credits").setMessage(Assets.lines(this, "credits.txt").joinToString("\n")).setPositiveButton("OK", null).show() },
+            item("trash", 0xFFD62839, "Delete all my voices", null) { ask("Delete all your voices?", "Every cloned voice is removed. This cannot be undone.", "Delete all") { store.voices().filter { !it.builtIn }.forEach { store.delete(it) }; toast("Deleted") } })
+        p.col.addView(Ui.text(this, "Made by Ayush", 14f).apply { gravity = Gravity.CENTER }, lp(22f))
         return p.view
     }
 

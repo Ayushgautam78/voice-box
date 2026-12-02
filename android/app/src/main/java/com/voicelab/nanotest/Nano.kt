@@ -15,7 +15,7 @@ import kotlin.math.min
 
 /** Kotlin port of voice-lab/onnx_tts.py. Sessions open on first use and can be freed one half at a time. */
 class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, threads: Int,
-           private val silent: Set<Int>) : AutoCloseable {
+           private val silent: Set<Int>, val natural: Boolean = false) : AutoCloseable {
     companion object {
         const val SR = 24000
         const val START = 6561L
@@ -23,7 +23,6 @@ class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, 
         const val N_SPEECH = 6561
         const val SIL = 4299L
         const val UP = 480
-        const val D = 768
         const val MAX_PAUSE = 12 // silent tokens in a row (about half a second); unlimited, the model can stall in a pause
         const val MIN_RATIO = 3.5 // speech tokens per text token; normal speech measured 6-12
     }
@@ -31,6 +30,11 @@ class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, 
     class Profile(val cond: FloatArray, val promptToken: LongArray, val promptFeat: FloatArray,
                   val promptFeatLen: Int, val xvector: FloatArray)
 
+    private val layers = if (natural) 24L else 12L
+    private val heads = if (natural) 16L else 12L
+    private val dim = if (natural) 1024L else 768L
+    private val maxPause = if (natural) 20 else MAX_PAUSE
+    private val names = if (natural) listOf("nat_step.q8.onnx", "nat_embed_text.onnx", "nat_embed_speech.onnx") else listOf("t3_step.fp16.onnx", "t3_embed_text.onnx", "t3_embed_speech.onnx")
     private val env = OrtEnvironment.getEnvironment()
     private val opts = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(threads)
@@ -38,7 +42,7 @@ class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, 
     }
     private var lm: List<OrtSession>? = null  // step, text embedding, speech embedding
     private var voc: List<OrtSession>? = null // flow, vocoder
-    private fun lm() = lm ?: listOf("t3_step.fp16.onnx", "t3_embed_text.onnx", "t3_embed_speech.onnx").map { open(it, opts) }.also { lm = it }
+    private fun lm() = lm ?: names.map { open(it, opts) }.also { lm = it }
     private fun voc() = voc ?: listOf("flow.fp16.onnx", "hift.fp16.onnx").map { open(it, opts) }.also { voc = it }
     fun freeLm() { lm?.forEach { it.close() }; lm = null }
     fun freeVoc() { voc?.forEach { it.close() }; voc = null }
@@ -93,9 +97,9 @@ class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, 
         val (step, eText, eSpeech) = lm()
         val cap = min(1000, 14 * textIds.size + 40) // slow speakers use up to ~12 speech tokens per text token
         val head = prof.cond + embed(eText, textIds) + embed(eSpeech, longArrayOf(START))
-        var x = f(head, 1, (head.size / D).toLong(), D.toLong())
-        val pk0 = f(FloatArray(0), 12, 1, 12, 0, 64)
-        val pv0 = f(FloatArray(0), 12, 1, 12, 0, 64)
+        var x = f(head, 1, head.size / dim, dim)
+        val pk0 = f(FloatArray(0), layers, 1, heads, 0, 64)
+        val pv0 = f(FloatArray(0), layers, 1, heads, 0, 64)
         var last: OrtSession.Result? = null
         val out = ArrayList<Int>()
         val prev = hashSetOf(START.toInt())
@@ -109,13 +113,13 @@ class Nano(private val open: (String, OrtSession.SessionOptions) -> OrtSession, 
                 last?.close() // the previous cache is no longer needed once this step has run
                 last = r
                 val logits = floats(r[0] as OnnxTensor)
-                if (pause >= MAX_PAUSE) for (t in silent) logits[t] = -1e9f
+                if (pause >= maxPause) for (t in silent) logits[t] = -1e9f
                 val tok = sample(logits, prev, rng, temperature, topP)
                 if (tok == STOP) return out to true
                 pause = if (tok in silent) pause + 1 else 0
                 out.add(tok); prev.add(tok)
                 x.close()
-                x = f(embed(eSpeech, longArrayOf(tok.toLong())), 1, 1, D.toLong())
+                x = f(embed(eSpeech, longArrayOf(tok.toLong())), 1, 1, dim)
             }
             return out to false
         } finally { x.close(); pk0.close(); pv0.close(); last?.close() }
