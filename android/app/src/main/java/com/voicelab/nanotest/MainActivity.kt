@@ -100,7 +100,7 @@ class MainActivity : Activity() {
                 page.setPadding(b.left, 0, b.right, ime)
                 (tabs.layoutParams as FrameLayout.LayoutParams).bottomMargin = b.bottom + dp(10f)
                 tabs.requestLayout()
-                tabs.visibility = if (ime > 0 || sub) View.GONE else View.VISIBLE
+                tabs.visibility = if (ime > 0 || sub || games != null) View.GONE else View.VISIBLE
                 if (b.top != sysTop || b.bottom != sysBottom) { sysTop = b.top; sysBottom = b.bottom; if (!sub && page.childCount > 0) ui.post { go(tab, false) } }
                 ins
             }
@@ -204,6 +204,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Simple back handling")
     override fun onBackPressed() {
+        if (games != null) return gamesBack()
         if (sheet != null) return closeSheet()
         stopRecording(false)
         if (tab == 0 && !sub && atPlayer) { atPlayer = false; stopPlayer(); return go(0, false) }
@@ -568,14 +569,73 @@ class MainActivity : Activity() {
         }
     }
 
-    private var gameFor: Job? = null
-
-    /** A small play button; the game appears only once it is tapped, and stays for that job. */
-    private fun game(j: Job? = null): View = FrameLayout(this).apply {
-        fun start() { removeAllViews(); addView(Football(context, store), FrameLayout.LayoutParams(MATCH_PARENT, dp(270f))) }
-        if (j != null && gameFor === j) start()
-        else addView(icon("play", "Play a game", 48f, 15f) { gameFor = j; start(); post { (page.getChildAt(0) as? ScrollView)?.fullScroll(View.FOCUS_DOWN) } }.apply { background = Ui.box(context, 0xA6FFFFFF.toInt(), 0x14000000, 24f) }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.CENTER_HORIZONTAL))
+    /** A small play button; nothing of the games shows before it is tapped. */
+    private fun game(): View = FrameLayout(this).apply {
+        addView(icon("play", "Play a game", 48f, 15f) { openGames() }.apply { background = Ui.box(context, 0xA6FFFFFF.toInt(), 0x14000000, 24f) }, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.CENTER_HORIZONTAL))
     }
+
+    private var games: FrameLayout? = null
+    private var playingGame = false
+    private var gameGroup = "All"
+
+    private fun closeGames() { games?.let { root.removeView(it) }; games = null; playingGame = false; if (!sub && sheet == null) tabs.visibility = View.VISIBLE }
+
+    /** The game library over the waiting page, with the progress still in sight. */
+    private fun openGames() {
+        closeGames()
+        val over = FrameLayout(this).apply { setBackgroundColor(Ui.WHITE); isClickable = true; elevation = dp(20f).toFloat() }
+        games = over; tabs.visibility = View.GONE
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, sysTop, 0, sysBottom) }
+        val title = Ui.title(this, "Games", 24f)
+        val state = Ui.text(this, "", 16f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; minHeight = dp(48f); setPadding(dp(16f), 0, dp(18f), 0); fontFeatureSettings = "tnum" }
+        val body = FrameLayout(this)
+        fun list() {
+            playingGame = false; title.text = "Games"; col.setBackgroundColor(Ui.WHITE); body.removeAllViews()
+            val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(2f), dp(16f), dp(24f)) }
+            v.addView(tabsRow(com.voicelab.nanotest.games.Library.groups.map { it to it }, gameGroup) { gameGroup = it; list() })
+            val shown = com.voicelab.nanotest.games.Library.all.filter { gameGroup == "All" || it.group == gameGroup }
+            for ((k, three) in shown.chunked(3).withIndex()) v.addView(LinearLayout(this).apply {
+                isBaselineAligned = false
+                for (j in 0..2) {
+                    val e = three.getOrNull(j)
+                    addView(if (e == null) View(context) else LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL; isFocusable = true; contentDescription = e.name
+                        addView(GameCard(context, e), LinearLayout.LayoutParams(MATCH_PARENT, dp(138f)))
+                        addView(Ui.text(context, e.name, 14f, Ui.BLACK, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER }, lp(6f))
+                        Ui.press(this)
+                        setOnClickListener { buzz(it); playGame(e) }
+                    }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (j > 0) leftMargin = dp(10f) })
+                }
+            }, lp(if (k == 0) 14f else 16f))
+            body.addView(ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(v) }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        gamesBack = { if (playingGame) list() else closeGames() }
+        playGame = { e ->
+            playingGame = true; title.text = e.name; body.removeAllViews()
+            if (e.id == "penalty") body.addView(Football(this, store), FrameLayout.LayoutParams(MATCH_PARENT, dp(340f), Gravity.CENTER).apply { setMargins(dp(12f), 0, dp(12f), dp(40f)) })
+            else body.addView(GameView(this, store, e), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        col.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon("back", "Back") { gamesBack() }, LinearLayout.LayoutParams(dp(52f), dp(52f)))
+            addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); addView(state, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(12f) })
+        })
+        col.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        over.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(over, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        state.setOnClickListener { if (job == null && !PackService.running) closeGames() }
+        over.postDelayed(object : Runnable { override fun run() {
+            if (games !== over) return
+            state.text = job?.let { "${it.percent}%" } ?: if (PackService.running) "${loader?.percent ?: 0}%" else "Ready"
+            state.background = if (state.text == "Ready") Ui.box(this@MainActivity, Ui.ACCENT, Ui.ACCENT, 16f) else null
+            state.setTextColor(if (state.text == "Ready") Ui.WHITE else Ui.BLACK)
+            over.postDelayed(this, 300)
+        } }, 0)
+        list()
+    }
+
+    private var gamesBack: () -> Unit = {}
+    private var playGame: (com.voicelab.nanotest.games.Library.Entry) -> Unit = {}
 
     /** Making speech: the ring fills with the voice's colour, and there is a game to play. */
     private fun working(j: Job): View {
@@ -601,7 +661,7 @@ class MainActivity : Activity() {
         col.addView(row(Ui.text(this, "Change style", 15f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; minHeight = dp(48f); background = Ui.box(context, 0xA6FFFFFF.toInt(), Ui.WHITE, 16f); setOnClickListener { buzz(it); prefs.edit().putInt("loader", if (style + 1 >= Loader.STYLES.size) -1 else style + 1).apply(); go(0, false) } },
             Ui.text(this, "Cancel", 15f, Ui.BLACK, true).apply { gravity = Gravity.CENTER; minHeight = dp(48f); background = Ui.box(context, 0xA6FFFFFF.toInt(), Ui.WHITE, 16f); setOnClickListener { j.cancelled = true; tx.text = "Stopping" } }), lp(12f))
         col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        col.addView(game(j), lp(8f, h = WRAP_CONTENT))
+        col.addView(game(), lp(8f, h = WRAP_CONTENT))
         return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; addView(col) }
     }
 
@@ -700,7 +760,20 @@ class MainActivity : Activity() {
 
     private var saving: Store.Take? = null
 
+    private var browserSave: BrowserSave? = null
+
+    /** Opens Chrome, or the phone's own browser, which saves the file where every download goes. */
     private fun download(t: Store.Take) {
+        try {
+            browserSave?.close()
+            val b = BrowserSave(t.file, fileName(t), t.voice).also { browserSave = it }
+            val go = Intent(Intent.ACTION_VIEW, Uri.parse(b.url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            try { startActivity(Intent(go).setPackage("com.android.chrome")) } catch (e: android.content.ActivityNotFoundException) { startActivity(go) }
+        } catch (e: Exception) { saveToMusic(t) }
+    }
+
+    /** For a phone without a browser. */
+    private fun saveToMusic(t: Store.Take) {
         if (Build.VERSION.SDK_INT < 29) {
             saving = t
             return startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "audio/x-wav"; putExtra(Intent.EXTRA_TITLE, fileName(t)) }, 4)
@@ -1159,6 +1232,7 @@ class MainActivity : Activity() {
         i.getStringExtra("voice")?.let { store.activeId = it }
         i.getStringExtra("text")?.let { draft = it; if (Packs.has(this, "core")) go(0, false) }
         if (i.getBooleanExtra("speak", false)) speak()
+        i.getStringExtra("game")?.let { id -> ui.postDelayed({ openGames(); com.voicelab.nanotest.games.Library.all.firstOrNull { it.id == id }?.let { playGame(it) } }, 1200) }
     }
 
     override fun onStop() { stopRecording(false); super.onStop() }

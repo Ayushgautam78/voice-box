@@ -28,6 +28,8 @@ class Store(private val ctx: Context) {
     var check: Boolean get() = flag("check"); set(v) = put("check", v)
     var autoplay: Boolean get() = flag("autoplay"); set(v) = put("autoplay", v)
     var haptics: Boolean get() = flag("haptics"); set(v) = put("haptics", v)
+    fun best(id: String) = int("best_$id", 0)
+    fun best(id: String, n: Int) = put("best_$id", n)
     var bestGoals: Int get() = int("best_goals", 0); set(v) = put("best_goals", v)
     var activeId: String get() = prefs.getString("active", "aarav")!!; set(v) = prefs.edit().putString("active", v).apply()
     var tone: Tone
