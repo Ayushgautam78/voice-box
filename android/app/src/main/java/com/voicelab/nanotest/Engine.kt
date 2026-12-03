@@ -22,6 +22,8 @@ class Job(val id: String = "", val tell: (Job) -> Unit = {}) {
         private set
     @Volatile var cancelled = false
     @Volatile var unsure = 0
+    /** Tags in the text that mean nothing here. */
+    @Volatile var ignored = emptyList<String>()
 
     fun at(p: Float, s: String) {
         if (cancelled) throw InterruptedException("Cancelled")
@@ -58,8 +60,7 @@ object Engine {
         return mi.totalMem < 7_000_000_000L // below an "8 GB" phone: never hold two halves of the engine at once
     }
 
-    private val TAG = Regex("\\[[a-z ]+]")
-    private val TAG_ONLY = Regex("(\\[[a-z ]+]\\s*)+")
+    private val TAG = Expressions.TAG
     private val DEVANAGARI = Regex("[\\u0900-\\u097F]")
     private val OTHER_INDIC = Regex("[\\u0980-\\u0DFF]")
 
@@ -78,7 +79,7 @@ object Engine {
         val out = ArrayList<String>()
         for (p in pieces) {
             val last = out.lastOrNull()
-            if (last != null && (TAG_ONLY.matches(p) || last.length + 1 + p.length <= max)) out[out.size - 1] = "$last $p" else out.add(p)
+            if (last != null && last.length + 1 + p.length <= max) out[out.size - 1] = "$last $p" else out.add(p)
         }
         return out
     }
@@ -90,7 +91,7 @@ object Engine {
         v.hindi && !DEVANAGARI.containsMatchIn(text) -> "${v.name} reads Hindi script. Write in हिन्दी, or choose an English voice."
         v.hindi && Regex("[A-Za-z]").containsMatchIn(text.replace(TAG, "")) -> "${v.name} reads Hindi script only. Write English words in Hindi letters too."
         !v.hindi && DEVANAGARI.containsMatchIn(text) -> "${v.name} reads English. For हिन्दी, choose a Hindi voice."
-        !v.hindi && Asr.words(text).isEmpty() -> "There are no words to say."
+        !v.hindi && Asr.words(text.replace(TAG, " ")).isEmpty() -> "There are no words to say."
         else -> null
     }
 
@@ -100,18 +101,70 @@ object Engine {
     /** Seconds after a group of sentences: people stop longer after a long thought or a question. */
     fun pause(line: String, calm: Int): Double = when (line.trimEnd().lastOrNull()) { '?' -> 0.55; '!' -> 0.4; else -> if (line.length > 90) 0.67 else 0.42 } * (0.8 + 0.7 * calm / 100)
 
-    /** The untouched speech; run [finish] on it for noise removal and tone. */
-    fun speak(ctx: Context, store: Store, v: Voice, text: String, expression: String, natural: Boolean, calm: Int, job: Job): FloatArray = lock.withLock {
+    /** The untouched speech; run [finish] on it for noise removal and tone. [expression] is a tag without brackets, or empty. */
+    fun speak(ctx: Context, store: Store, v: Voice, text: String, expression: String, natural: Boolean, calm: Int, job: Job): Raw = lock.withLock {
         problem(v, text)?.let { throw IllegalArgumentException(it) }
+        Expressions.load(ctx)
         job.at(1f, "Getting ready")
         val talk = natural && store.canTalk(v)
-        val parts = if (v.hindi) chunks(text.replace(TAG, " ")) else chunks(text, if (talk) 220 else 160)
-        val wavs = if (v.hindi) speakHindi(ctx, v, parts, job) else speakEnglish(ctx, store, v, parts, expression, talk, job)
-        val gaps = parts.map { if (talk) (Nano.SR * pause(it, calm)).toInt() else Nano.SR * store.pauseMs / 1000 }
-        val all = FloatArray(wavs.sumOf { it.size } + gaps.dropLast(1).sum())
+        val whole = if (expression.isBlank()) emptyList() else Expressions.find(expression) ?: emptyList()
+        val base = whole.filter { it.kind == "style" }.map { it.style }.reduceOrNull { x, y -> x.plus(y) } ?: Style()
+        val (segs, unknown) = Expressions.segments(whole.filter { it.kind != "style" }.joinToString("") { "[${it.name}] " } + text, base)
+        job.ignored = unknown
+        val parts = ArrayList<String>()
+        val where = ArrayList<Int>() // the segment every part belongs to
+        segs.forEachIndexed { i, s ->
+            if (s is Seg.Say) for (c in chunks(s.text, if (talk) 220 else 160)) { parts.add(if (s.style.tag.isEmpty() || v.hindi) c else "[${s.style.tag}] $c"); where.add(i) }
+        }
+        val wavs = if (v.hindi) speakHindi(ctx, v, parts, job) else speakEnglish(ctx, store, v, parts, talk, job)
+        val loud = Expressions.level(FloatArray(wavs.sumOf { it.size }).also { a -> var k = 0; for (w in wavs) { w.copyInto(a, k); k += w.size } })
+        val periods = Shape.pitch(wavs[0]).filter { it > 0 }.sorted()
+        val hz = if (periods.isEmpty()) 0.0 else Nano.SR / periods[periods.size / 2]
+        val track = ArrayList<FloatArray>()
+        val keep = ArrayList<IntRange>()
         var at = 0
-        for ((i, w) in wavs.withIndex()) { w.copyInto(all, at); at += w.size + gaps[i] }
-        if (talk) Sound.stretch(all, 1 - 0.12 * calm / 100, Nano.SR) else all
+        fun add(x: FloatArray, safe: Boolean = false) { if (safe) keep.add(at until at + x.size); track.add(x); at += x.size }
+        fun hush(seconds: Double) = add(FloatArray((Nano.SR * seconds).toInt()))
+        var last: Seg? = null
+        for ((i, s) in segs.withIndex()) {
+            when (s) {
+                is Seg.Pause -> hush(s.seconds)
+                is Seg.Noise -> {
+                    job.at(88f, "Adding sounds")
+                    if (last != null && last !is Seg.Pause) hush(0.12)
+                    add(Expressions.fit(Expressions.trim(sound(ctx, store, v, s.name, hz)), loud, s.db), true)
+                }
+                is Seg.Say -> {
+                    if (last != null && last !is Seg.Pause) hush(0.15)
+                    val style = if (talk) s.style.plus(Style(speed = 1 - 0.12 * calm / 100)) else s.style
+                    val mine = where.indices.filter { where[it] == i }
+                    for (k in mine) {
+                        add(style.apply(wavs[k]), style.breath >= 0.3)
+                        if (k != mine.last()) hush((if (talk) pause(parts[k], calm) else store.pauseMs / 1000.0) / minOf(1.0, style.speed))
+                    }
+                }
+            }
+            last = s
+        }
+        Raw(FloatArray(at).also { a -> var k = 0; for (w in track) { w.copyInto(a, k); k += w.size } }, keep)
+    }
+
+    /** A human sound in the voice itself where it survives the change of voice, else the recording. */
+    private fun sound(ctx: Context, store: Store, v: Voice, name: String, hz: Double): FloatArray {
+        val n = nano
+        val how = Assets.lines(ctx, "sounds/tokens.tsv").map { it.split("\t") }.filter { it.size == 3 }
+        if (n != null && !v.hindi) how.firstOrNull { it[0] == name && it[1].isNotEmpty() }?.let { l ->
+            val (speed, semis) = l[2].split(" ").map { it.toDouble() }
+            return Shape.shape(n.render(l[1].split(" ").map { it.toInt() }.toIntArray(), profile(ctx, store, v, n), 3L), speed, semis, 1.0)
+        }
+        // a woman's recording for a woman's voice
+        val file = if (hz > 165 && "${name}_f.wav" in ctx.assets.list("sounds").orEmpty()) "${name}_f" else name
+        val b = ByteBuffer.wrap(Assets.bytes(ctx, "sounds/$file.wav")).order(ByteOrder.LITTLE_ENDIAN)
+        b.position(44)
+        val x = FloatArray(b.remaining() / 2) { b.short / 32768f }
+        val f0 = how.firstOrNull { it[0] == file && it[1].isEmpty() }?.get(2)?.toDouble() ?: 0.0
+        // a recording with a pitch moves to this voice's pitch
+        return if (f0 > 0 && hz > 0) Shape.shape(x, 1.0, (12 * kotlin.math.log2(hz / f0) + 4).coerceIn(-7.0, 7.0), 1.0) else x
     }
 
     private fun speakHindi(ctx: Context, v: Voice, parts: List<String>, job: Job): List<FloatArray> {
@@ -171,7 +224,7 @@ object Engine {
         }
     }
 
-    private fun speakEnglish(ctx: Context, store: Store, v: Voice, parts: List<String>, expression: String, natural: Boolean, job: Job): List<FloatArray> {
+    private fun speakEnglish(ctx: Context, store: Store, v: Voice, parts: List<String>, natural: Boolean, job: Job): List<FloatArray> {
         val low = lowMemory(ctx)
         if (low) freeHindi()
         if (nano?.natural == !natural) freeNano() // one speaking engine in memory at a time
@@ -179,10 +232,6 @@ object Engine {
         val b = bpe ?: Bpe(Assets.lines(ctx, "bpe_vocab.txt"), Assets.lines(ctx, "bpe_merges.txt")).also { bpe = it }
         val prof = profile(ctx, store, v, n)
         val temp = if (natural) 0.9 else if (store.mode == 0) 0.75 else 0.85 // below ~0.7 the model can stall in a pause and drop words (measured)
-        // a mood colours every sentence group; a sound only opens the speech
-        val lines = parts.mapIndexed { i, p ->
-            if (expression.isEmpty() || p.startsWith("[") || (i > 0 && expression !in Expressions.MOODS)) p else "$expression $p"
-        }
         val best = arrayOfNulls<FloatArray>(parts.size)
         val errs = IntArray(parts.size) { Int.MAX_VALUE }
         val check = store.check && Packs.has(ctx, "check")
@@ -196,7 +245,7 @@ object Engine {
                 job.at(from + span * (start + width * (k + inner) / todo.size), (if (round > 0) "Fixing: " else "") + s)
             if (low) { n.freeVoc(); freeAsr() }
             val toks = todo.mapIndexed { k, i ->
-                val ids = b.encode(Bpe.puncNorm(lines[i])).map { it.toLong() }.toLongArray()
+                val ids = b.encode(Bpe.puncNorm(parts[i])).map { it.toLong() }.toLongArray()
                 n.tokens(ids, prof, 7L + i + 100L * round, temp, 0.95, if (check) 1 else 3) { made ->
                     at(0f, 0.6f, k, (made / (9f * ids.size)).coerceAtMost(0.97f), "Reading your words")
                     false
@@ -209,7 +258,7 @@ object Engine {
             val ear = asr ?: Asr(open(ctx), Assets.lines(ctx, "bpe_vocab.txt"), threads).also { asr = it }
             todo.forEachIndexed { k, i ->
                 at(0.85f, 0.15f, k, 0f, "Listening for mistakes")
-                val e = Asr.errors(lines[i], ear.transcribe(takes[k]))
+                val e = Asr.errors(parts[i], ear.transcribe(takes[k]))
                 if (e < errs[i]) { errs[i] = e; best[i] = takes[k] }
             }
         }
@@ -219,7 +268,7 @@ object Engine {
     }
 
     /** Noise removal and tone. Cheap enough to re-run when a slider moves. */
-    fun finish(ctx: Context, raw: FloatArray, t: Tone, job: Job): FloatArray = lock.withLock {
+    fun finish(ctx: Context, raw: Raw, t: Tone, job: Job): FloatArray = lock.withLock {
         val d = if (t.noise > 0 && Packs.file(ctx, "denoise.onnx").exists()) denoiser ?: Denoiser(open(ctx), threads).also { denoiser = it } else null
         Sound.finish(raw, Nano.SR, t, d) { job.at(90 + 9 * it, "Removing noise") }
     }

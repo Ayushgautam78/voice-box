@@ -57,6 +57,12 @@ abstract class Game(@JvmField val bg: Int, val hint: String) {
     /** Seconds left; below 0 the game is not timed. */
     var left = -1f
     var over = false
+    /** On-screen stick and buttons, for games that need them. */
+    var pad: Pad? = null
+        protected set
+    /** The furthest level this player has got to; kept between plays. */
+    var reached = 1
+    open fun startAt(n: Int) {}
     /** A short line for the end of the game, when there is something to say. */
     var verdict = ""
     var time = 0f
@@ -114,9 +120,10 @@ abstract class Game(@JvmField val bg: Int, val hint: String) {
         for (q in pops) p.text(q.s, q.x, q.y, 6.5f, q.c)
     }
 
-    fun press(x: Float, y: Float) { if (over) return; held = true; px = x; py = y; dx0 = x; dy0 = y; swiped = false; down(x, y) }
+    fun press(x: Float, y: Float) { if (over) return; pad?.let { it.touch(0, x, y); return }; held = true; px = x; py = y; dx0 = x; dy0 = y; swiped = false; down(x, y) }
 
     fun drag(x: Float, y: Float) {
+        pad?.let { it.touch(0, x, y); return }
         if (over || !held) return
         px = x; py = y; move(x, y)
         val dx = x - dx0; val dy = y - dy0
@@ -124,6 +131,7 @@ abstract class Game(@JvmField val bg: Int, val hint: String) {
     }
 
     fun release(x: Float, y: Float) {
+        pad?.let { it.clear(0); return }
         if (!held) return
         held = false
         if (over) return

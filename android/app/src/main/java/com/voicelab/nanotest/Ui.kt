@@ -98,16 +98,6 @@ object Ui {
 }
 
 /** Expression tags in the model's vocabulary that the app offers. */
-object Expressions {
-    val SOUNDS = listOf("[laugh]", "[chuckle]", "[sigh]", "[gasp]", "[cough]", "[clear throat]", "[sniff]", "[groan]", "[shush]")
-    /** Other mood tags exist in the vocabulary, but measured no different from plain speech (tags_test.py). */
-    val MOODS = listOf("[surprised]", "[sarcastic]", "[dramatic]")
-    /** What a voice can always do: a mood for every sentence, or a sound to open with. */
-    val DEFAULTS = MOODS + listOf("[chuckle]", "[laugh]", "[sigh]", "[gasp]")
-    val ALL = SOUNDS + MOODS
-    fun label(t: String) = t.trim('[', ']').replaceFirstChar { it.uppercase() }
-}
-
 /** Round avatar: a chosen photo or symbol, else the voice's own drawn icon, else its initial. */
 class Avatar(ctx: Context) : View(ctx) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)

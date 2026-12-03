@@ -1,0 +1,109 @@
+pause	pause	Pauses	0.8	pauses,gentle pause	
+pause	short pause	Pauses	0.4	brief pause,slight pause,slightly pause,small pause,beat	
+pause	long pause	Pauses	1.6	dramatic pause	
+pause	silence	Pauses	3	very long pause	
+sound	laughs	Reactions	-1	laugh,laughing,ha ha,genuine laugh	
+sound	big laugh	Reactions	-1	laughs harder,laughing hysterically,cracking up,belly laugh,starts laughing,with genuine belly laugh	
+sound	giggles	Reactions	-2	giggle,giggling,stifling laughter	
+sound	chuckles	Reactions	-2	chuckle,chuckling,gentle laugh	
+sound	evil laugh	Reactions	-1	wicked laugh	
+sound	clears throat	Reactions	-2	clear throat,clearing throat	
+sound	sighs	Reactions	-3	sigh,frustrated sigh,sighing	
+sound	gasps	Reactions	-2	gasp,happy gasp	
+sound	coughs	Reactions	-2	cough,coughing	
+sound	sniffs	Reactions	-7	sniff,sniffles	
+sound	yawns	Reactions	-4	yawn,yawning	
+sound	gulps	Reactions	-6	gulp,swallows,swallow	
+sound	groans	Reactions	-2	groan,moans	
+sound	sneezes	Reactions	-4	sneeze	
+sound	inhales	Reactions	-5	inhale,inhales deeply,breathes in,deep breath	
+sound	exhales	Reactions	-4	exhale,exhales sharply,breathes out	
+sound	pants	Reactions	-5	pant,panting,breathing heavily	
+sound	crying	Reactions	-4	cry,starts crying,sobs,sobbing	
+sound	screams	Reactions	0	scream,screaming	
+sound	cheers	Reactions	0	woo,yay,cheer,cheering	
+sound	hums	Reactions	-4	hum,humming	
+sound	whistles	Reactions	-4	whistle,whistling	
+sound	burps	Reactions	-3	burp	
+sound	farts	Reactions	-3	fart	
+sound	snores	Reactions	-4	snore,snoring	
+sound	shush	Reactions	-5	shh,sh	
+sound	applause	Sound effects	-2		
+sound	clapping	Sound effects	0	claps	
+sound	gunshot	Sound effects	0		
+sound	explosion	Sound effects	0		
+sound	thunder	Sound effects	0	thunder rumbling	
+sound	footsteps	Sound effects	-3	many footsteps	
+sound	door creaks	Sound effects	0	door creaking	
+sound	door slams	Sound effects	0	door slam	
+sound	dog barks	Sound effects	0	dog barking	
+sound	cat meows	Sound effects	0	cat meow	
+sound	twig snaps	Sound effects	0	twig snapping	
+sound	phone rings	Sound effects	0	phone ringing	
+sound	glass breaks	Sound effects	0	glass breaking	
+sound	car horn	Sound effects	0		
+sound	crowd cheers	Sound effects	-2		
+sound	crowd laughs	Sound effects	-2	audience laughs	
+sound	knock	Sound effects	0	knocking	
+sound	owl	Sound effects	0	owl hooting	
+sound	zipper	Sound effects	-4	zipper opening	
+sound	rain	Sound effects	-5		
+sound	wind	Sound effects	-5		
+sound	doorbell	Sound effects	0		
+sound	bell	Sound effects	0		
+sound	siren	Sound effects	0		
+sound	beep	Sound effects	-5	binary beeping	
+sound	birds	Sound effects	-5		
+sound	typing	Sound effects	-5		
+sound	whoosh	Sound effects	-3		
+sound	camera	Sound effects	-3	camera click	
+style	happy	Emotions	1.05 1.5 1.35 1 0 0	happily,cheerful,cheerfully,joyful,content,light-hearted	
+style	excited	Emotions	1.12 2.5 1.55 2.5 0 0	excitedly,thrilled,barely containing excitement	
+style	delighted	Emotions	1.06 2.2 1.6 1.5 0 0	impressed,overjoyed	
+style	playful	Emotions	1.05 1.5 1.7 0.5 0 0	playfully,cute,flirty	
+style	mischievous	Emotions	0.97 0.8 1.6 -1 0.1 0	mischievously,cheeky,smug	
+style	amazed	Emotions	0.95 2.2 1.75 1.5 0 0	awe,amazement,in awe,with wonder	
+style	surprised	Emotions	1.06 3 1.7 2 0 0	startled,shocked,disbelief	[surprised]
+style	curious	Emotions	1.0 1.4 1.5 0 0 0	questioning,intrigued,inquisitive	
+style	hopeful	Emotions	0.98 1 1.25 0 0.08 0	optimistic,hopefully	
+style	proud	Emotions	0.93 -0.5 1.35 2 0 0	triumphant,confident,powerful	
+style	warm	Emotions	0.94 -0.5 1.1 -0.5 0.12 0	warmly,kind,sympathetic,trusting,gentle	
+style	reassuring	Emotions	0.9 -0.8 0.9 -1 0.1 0	comforting,sincere,professional	
+style	calm	Emotions	0.87 -0.6 0.75 -1 0 0	calmly,peaceful,relaxed	
+style	thoughtful	Emotions	0.86 -0.5 1.0 -1 0.08 0	reflective,pensive	
+style	sad	Emotions	0.82 -1.6 0.6 -2 0.12 0.15	sadly,sorrowful,upset,despair,let down,disappointed,distant	
+style	tearful	Emotions	0.86 1 0.9 -1 0.2 0.8	on the verge of tears,voice breaking,vulnerable	
+style	tired	Emotions	0.78 -1.8 0.55 -2.5 0.2 0	exhausted,sleepy,drained	
+style	bored	Emotions	0.8 -1.2 0.35 -2 0 0	uninterested,dismissive	
+style	nervous	Emotions	1.1 1 0.95 -0.5 0.12 0.5	nervously,anxious,stressed,worried,jittery,hesitant,sheepishly	
+style	scared	Emotions	1.1 2.2 1.1 -0.5 0.22 0.9	afraid,fearful,terrified,threatened,fear	
+style	panicking	Emotions	1.25 3.2 1.4 2.5 0.08 0.7	panicked,alarmed,desperately,desperate,frazzled	
+style	confused	Emotions	0.9 1 1.5 -0.5 0 0	puzzled	
+style	annoyed	Emotions	1.08 0 1.45 1.5 0 0	irritated,impatient,bitter,critical,appalled	
+style	frustrated	Emotions	1.1 1 1.65 3 0 0	exasperated	
+style	angry	Emotions	1.1 1.2 1.8 4.5 0 0	mad,furious,aggressive,heated,angrily	
+style	disgusted	Emotions	0.9 -1 1.6 1 0 0	repelled	
+style	suspicious	Emotions	0.88 -1.5 1.2 -2 0.1 0	cautious,cautiously,tense	
+style	sarcastic	Emotions	0.86 0.3 1.75 0 0 0	sarcastically,ironic	[sarcastic]
+style	deadpan	Emotions	0.96 -0.5 0.15 0 0 0	flat,monotone,flatly	
+style	serious	Emotions	0.9 -1.6 0.8 1 0 0	stern,solemn	
+style	passionate	Delivery	0.96 1.4 1.85 3.5 0 0	passionately,with passion,heartfelt	
+style	exaggerated	Delivery	0.9 1.5 2.3 2.5 0 0	exaggerate,over the top,theatrical	[dramatic]
+style	dramatic	Delivery	0.86 -0.5 1.85 1.5 0 0	dramatically,epic,building tension	[dramatic]
+style	emphasised	Delivery	0.88 0.5 1.5 3 0 0	emphasized,emphasis,emphatic,stress	
+style	whispers	Delivery	0.96 0 1 -3 1 0	whisper,whispering,barely audible,hushed	
+style	softly	Delivery	0.92 -0.4 0.85 -5 0.3 0	soft,quietly,quiet,tender	
+style	breathy	Delivery	0.94 -0.3 1 -1 0.5 0	intimate,out of breath	
+style	shouts	Delivery	1.06 4 1.35 6 0 0	shout,shouting,yells,yelling,screams it	
+style	loudly	Delivery	1.0 1 1.2 5 0 0	loud,booming	
+style	low voice	Delivery	0.94 -3 0.85 0 0 0	low,deep voice,gravelly voice,threatening,menacing	
+style	high voice	Delivery	1.02 3.5 1.2 0 0 0	squeaky,childlike	
+style	slowly	Delivery	0.76 0 1 0 0 0	slow,unhurried	
+style	drawn out	Delivery	0.64 0 1.15 0 0 0	drawn-out,stretched	
+style	rushed	Delivery	1.28 0.4 1 0 0 0	fast,quickly,hurried,speedy,busy,rapid-fire	
+style	snappy	Delivery	1.14 0.5 1.3 1.5 0 0	crisp,brisk	
+style	urgent	Delivery	1.2 1.2 1.35 3 0 0	urgently	
+style	storyteller	Delivery	0.9 0 1.45 0 0.05 0	narrator,narration,like a storyteller	
+style	announcer	Delivery	0.95 -0.8 1.6 3 0 0	advertisement,news anchor,trailer voice	
+style	sports commentator	Delivery	1.24 2.8 1.6 4.5 0 0	commentator,like a sports commentator	
+style	robotic	Delivery	0.94 0 0 0 0 0	robotic voice,robot	

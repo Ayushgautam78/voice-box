@@ -6,18 +6,27 @@ input,select,textarea,button{font:inherit;width:100%;padding:13px 16px;border:1p
 textarea{min-height:130px;resize:vertical}button{background:#0a0a0a;color:#fff;border-color:#0a0a0a;font-weight:600;margin-top:22px;cursor:pointer}
 button:disabled{opacity:.4}:focus-visible{outline:3px solid #0a0a0a;outline-offset:2px}::selection{background:#0a0a0a;color:#fff}
 .bar{height:10px;border-radius:5px;background:#ececec;margin-top:20px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:#0a0a0a;transition:width .3s}
-p{color:#5f5f5f}audio{width:100%;margin-top:18px}a{color:inherit}
+p{color:#5f5f5f}.m{width:auto;margin:6px 6px 0 0;padding:6px 12px;font-weight:500;background:#f1f1f1;border-color:#f1f1f1;color:#0a0a0a;border-radius:10px}summary{cursor:pointer;font-weight:600;margin-top:18px}audio{width:100%;margin-top:18px}a{color:inherit}
+.w{position:relative}.w pre,.w textarea{font:inherit;line-height:1.6;padding:13px 16px;border:1px solid transparent;border-radius:16px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.w pre{position:absolute;inset:0;overflow:hidden;pointer-events:none;color:#0a0a0a}.w textarea{display:block;border-color:#d5d5d5;background:transparent;color:transparent;caret-color:#0a0a0a;resize:none;overflow-y:auto;scrollbar-width:none}
+.w b{font-weight:inherit;color:var(--c);border-radius:6px;background:color-mix(in srgb,var(--c) 12%,transparent);text-shadow:0 0 1px var(--c),0 0 12px var(--c);animation:g .55s ease-out}.w s{color:#767676}
+@keyframes g{0%{text-shadow:0 0 0 var(--c)}45%{text-shadow:0 0 2px var(--c),0 0 26px var(--c)}}@media(prefers-reduced-motion:reduce){.w b{animation:none}}
 </style><main><h1>Voice Box</h1>
 <label for="k">API key</label><input id="k" type="password" autocomplete="off" placeholder="vb_…">
 <label for="v">Voice</label><select id="v"><option value="">Enter your key first</option></select>
 <label for="y">Delivery</label><select id="y"><option value="">Phone setting</option><option value="standard">Reading</option><option value="natural">Natural talking</option></select>
-<label for="t">Text</label><textarea id="t" maxlength="5000">Hello from Voice Box.</textarea>
+<label for="t">Text</label><div class="w"><pre id="h" aria-hidden="true"></pre><textarea id="t" maxlength="5000" spellcheck="false">Hello from Voice Box.</textarea></div>
+<details><summary>Expressions and sounds</summary><p id="x">Enter your key first</p></details>
 <button id="b">Speak</button><div class="bar" role="progressbar" aria-label="Progress"><i id="i"></i></div><p id="s" aria-live="polite"></p><audio id="a" controls hidden></audio><p id="d"></p></main>
 <script>
 const $=x=>document.getElementById(x),H=()=>({authorization:'Bearer '+$('k').value.trim(),'content-type':'application/json'});
 async function get(u,o={}){const r=await fetch(u,{headers:H(),...o});if(!r.ok){let m=r.status;try{m=(await r.json()).error}catch(e){}throw Error(m)}return r}
 async function voices(){try{const j=await(await get('/v1/voices')).json();$('v').replaceChildren(...j.voices.map(v=>new Option(v.name+' · '+v.about,v.id)));$('s').textContent=''}catch(e){$('s').textContent=e.message}}
-$('k').onchange=voices;
+let names=null;const C=['#117a6d','#c2500b','#2563eb','#be2f88','#5e60ce','#946200','#d1264a','#2f7d5f'];
+function paint(){const h=$('h');h.replaceChildren();let last=0;const s=$('t').value;for(const m of s.matchAll(/\[([A-Za-z][A-Za-z ,'’-]*)\]/g)){h.append(s.slice(last,m.index));const n=m[1].toLowerCase().trim(),ok=!names||n.split(',').some(q=>names.has(q.trim().replace(/^(very|extremely|strongly|really|slightly|a little|a bit) /,'')));const e=document.createElement(ok?'b':'s');e.textContent=m[0];let k=0;for(const c of n)k=(k*31+c.charCodeAt())%997;e.style.setProperty('--c',C[k%C.length]);h.append(e);last=m.index+m[0].length}h.append(s.slice(last)+'\n');$('t').style.height='auto';$('t').style.height=$('t').scrollHeight+2+'px'}
+$('t').oninput=paint;paint();
+async function tags(){try{const j=await(await get('/v1/expressions')).json();names=new Set(j.names);$('x').replaceChildren(...Object.entries(j.expressions).flatMap(([g,l])=>{const b=document.createElement('strong');b.textContent=g;return [b,document.createElement('br'),...l.map(n=>{const a=document.createElement('button');a.type='button';a.className='m';a.textContent=n;a.onclick=()=>{const t=$('t');t.setRangeText('['+n+'] ',t.selectionStart,t.selectionEnd,'end');t.focus();paint()};return a}),document.createElement('br')]}));paint()}catch(e){$('x').textContent=e.message}}
+$('k').onchange=()=>{voices();tags()};
 $('b').onclick=async()=>{$('b').disabled=true;$('a').hidden=true;$('d').textContent='';try{
 let j=await(await get('/v1/jobs',{method:'POST',body:JSON.stringify({text:$('t').value,voice:$('v').value,...($('y').value&&{style:$('y').value})})})).json();
 while(j.status==='working'){$('i').style.width=j.percent+'%';$('s').textContent=j.stage+' '+j.percent+'%';await new Promise(r=>setTimeout(r,500));j=await(await get('/v1/jobs/'+j.id)).json()}

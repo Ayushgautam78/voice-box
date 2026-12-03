@@ -45,18 +45,20 @@ class GameView(ctx: Context, private val store: Store, private val entry: Librar
     private var started = false
     private var ended = 0f
     private var best = store.best(entry.id)
+    private val levelKey = "${entry.id}.level"
     private var record = false
     private var s = 1f
     private var ox = 0f
     private var oy = 0f
     private val top get() = Ui.dp(context, 48f)
 
-    init { isClickable = true; isFocusable = true; contentDescription = "${entry.name}. ${g.hint}" }
+    init { g.startAt(store.best(levelKey).coerceAtLeast(1)); isClickable = true; isFocusable = true; contentDescription = "${entry.name}. ${g.hint}" }
 
     override fun paint(c: Canvas, dt: Float) {
         s = min(width / 100f, (height - top) / 150f); ox = (width - 100 * s) / 2; oy = top + (height - top - 150 * s) / 2
         c.drawColor(g.bg)
         if (started) g.tick(dt)
+        if (g.reached > store.best(levelKey)) store.best(levelKey, g.reached)
         if (g.bump) { g.bump = false; if (store.haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP) }
         if (g.over) { if (ended == 0f && g.score > best) { record = true; best = g.score; store.best(entry.id, best) }; ended += dt }
         pen.c = c
@@ -97,6 +99,17 @@ class GameView(ctx: Context, private val store: Store, private val entry: Librar
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val x = (e.x - ox) / s; val y = (e.y - oy) / s
+        val pad = g.pad
+        if (pad != null && started && !g.over) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> e.actionIndex.let { pad.touch(e.getPointerId(it), (e.getX(it) - ox) / s, (e.getY(it) - oy) / s) }
+                MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) pad.touch(e.getPointerId(i), (e.getX(i) - ox) / s, (e.getY(i) - oy) / s)
+                MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> pad.clear(e.getPointerId(e.actionIndex))
+                MotionEvent.ACTION_CANCEL -> for (i in 0 until e.pointerCount) pad.clear(e.getPointerId(i))
+            }
+            invalidate()
+            return true
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> if (g.over) { if (ended > 0.7f) again() } else if (!started) started = true else g.press(x, y)
             MotionEvent.ACTION_POINTER_DOWN -> if (started && !g.over) e.actionIndex.let { i -> g.press((e.getX(i) - ox) / s, (e.getY(i) - oy) / s) }
@@ -108,7 +121,7 @@ class GameView(ctx: Context, private val store: Store, private val entry: Librar
         return true
     }
 
-    private fun again() { g = entry.make(); ended = 0f; record = false }
+    private fun again() { g = entry.make(); g.startAt(store.best(levelKey).coerceAtLeast(1)); ended = 0f; record = false }
 
     override fun performClick(): Boolean { super.performClick(); if (g.over) again() else if (!started) started = true else { g.press(50f, 75f); g.release(50f, 75f) }; invalidate(); return true }
 }

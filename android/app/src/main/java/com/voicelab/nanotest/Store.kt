@@ -83,12 +83,12 @@ class Store(private val ctx: Context) {
         catch (e: Exception) { null }
     }.filter { it.file.exists() }
 
-    fun addTake(wav: ByteArray, raw: FloatArray, voice: String, text: String): Take {
+    fun addTake(wav: ByteArray, raw: Raw, voice: String, text: String): Take {
         val id = System.currentTimeMillis().toString()
         val t = Take(File(takes, "$id.wav"), voice, text, (wav.size - 44) / 48000.0)
         t.file.writeBytes(wav)
-        rawFile(t).writeBytes(ByteBuffer.allocate(raw.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { b -> raw.forEach { b.putFloat(it) } }.array())
-        File(takes, "$id.json").writeText(JSONObject().put("voice", voice).put("text", text.take(400)).put("seconds", t.seconds).toString())
+        rawFile(t).writeBytes(ByteBuffer.allocate(raw.pcm.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { b -> raw.pcm.forEach { b.putFloat(it) } }.array())
+        File(takes, "$id.json").writeText(JSONObject().put("voice", voice).put("text", text.take(400)).put("seconds", t.seconds).put("keep", raw.keep.joinToString(" ") { "${it.first}-${it.last}" }).toString())
         val all = history()
         all.drop(30).forEach { deleteTake(it) } // keeps storage small
         all.drop(3).forEach { rawFile(it).delete() } // the untouched sound is only needed to re-tune recent ones
@@ -96,8 +96,10 @@ class Store(private val ctx: Context) {
     }
 
     private fun rawFile(t: Take) = File(t.file.path.removeSuffix(".wav") + ".raw")
-    fun raw(t: Take): FloatArray? = rawFile(t).takeIf { it.exists() }?.readBytes()?.let { b ->
-        ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { f -> FloatArray(f.remaining()).also { f.get(it) } }
+    fun raw(t: Take): Raw? = rawFile(t).takeIf { it.exists() }?.readBytes()?.let { b ->
+        val keep = try { JSONObject(File(t.file.path.removeSuffix(".wav") + ".json").readText()).optString("keep") } catch (e: Exception) { "" }
+        Raw(ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().let { f -> FloatArray(f.remaining()).also { f.get(it) } },
+            keep.split(" ").filter { it.contains('-') }.map { it.substringBefore('-').toInt()..it.substringAfter('-').toInt() })
     }
     fun deleteTake(t: Take) { t.file.delete(); rawFile(t).delete(); File(t.file.path.removeSuffix(".wav") + ".json").delete() }
 }

@@ -14,7 +14,8 @@ from pathlib import Path
 
 from . import packs
 from .audio import Tone
-from .engine import MOODS, SOUNDS, Problem, VoiceBox
+from . import expressions
+from .engine import Problem, VoiceBox
 
 MAX_WAITING, MAX_BODY, MAX_TEXT = 12, 65536, 5000
 
@@ -81,8 +82,8 @@ class App:
         if why := self.vb.problem(v, text):
             raise HttpError(422, why)
         ex = str(body.get("expression", ""))
-        if ex and f"[{ex.strip('[]')}]" not in SOUNDS + MOODS:
-            raise HttpError(400, f"Unknown expression. Use one of {[t.strip('[]') for t in SOUNDS + MOODS]}")
+        if ex and expressions.find(ex) is None:
+            raise HttpError(400, "Unknown expression. See GET /v1/expressions")
         try:
             tone = Tone(**{k: (float if k == "speed" else int)(body[k]) for k in ("noise", "clarity", "bass", "bright", "speed", "loudness") if k in body})
         except (TypeError, ValueError) as e:
@@ -180,6 +181,8 @@ def handler(app: App):
                 if app.need_key:
                     raise HttpError(401, "Missing or wrong API key")
                 who = "local"
+            if m == "GET" and p == "/v1/expressions":
+                return self.out(200, {"expressions": expressions.groups(), "names": [*expressions.table(), *expressions.PLAIN]})
             if m == "GET" and p == "/v1/voices":
                 return self.out(200, {"voices": [{"id": v["id"], "name": v["name"], "about": v["about"], "language": "hi" if v.get("hindi") else "en"} for v in app.vb.voices()]})
             if m == "GET" and p == "/v1/models":

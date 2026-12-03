@@ -189,19 +189,19 @@ class TableTennis : Game(0xFF2A3B63.toInt(), "Drag the bat and keep the rally go
     }
 }
 
-class Boxing : Game(0xFF5A1F2B.toInt(), "Punch the glowing pad. Duck the red ones.") {
+class Boxing : Game(0xFF5A1F2B.toInt(), "Punch the glowing bat. Duck the red ones.") {
     init { ground = 0xFF3A141C.toInt() }
-    private var pad = 0; private var bad = false; private var t = 0f; private var gap = 0.5f; private var punch = 0f; private var ps = 0
+    private var bat = 0; private var bad = false; private var t = 0f; private var gap = 0.5f; private var punch = 0f; private var ps = 0
     init { lives = 3 }
     private val spots = arrayOf(26f to 48f, 74f to 48f, 26f to 92f, 74f to 92f)
     override fun down(x: Float, y: Float) { val i = spots.indices.minByOrNull { hypot(spots[it].first - x, spots[it].second - y) }!!; punch = 0.15f; ps = i; if (gap > 0) return
-        if (i == pad && !bad) { add(if (t < 0.3f) 2 else 1, spots[i].first, spots[i].second - 16, if (t < 0.3f) YELLOW else WHITE); burst(spots[i].first, spots[i].second, YELLOW); bump = true } else { say(if (bad) "Ouch" else "Missed", 50f, 70f, WHITE); hurt() }; rest() }
+        if (i == bat && !bad) { add(if (t < 0.3f) 2 else 1, spots[i].first, spots[i].second - 16, if (t < 0.3f) YELLOW else WHITE); burst(spots[i].first, spots[i].second, YELLOW); bump = true } else { say(if (bad) "Ouch" else "Missed", 50f, 70f, WHITE); hurt() }; rest() }
     private fun rest() { gap = r(0.15f, 0.5f) }
-    override fun step(dt: Float) { punch -= dt; if (gap > 0) { gap -= dt; if (gap <= 0) { pad = ri(4); bad = chance(0.22f); t = 0f } } else { t += dt; if (t > (1.1f - score * 0.011f).coerceAtLeast(0.48f)) { if (!bad) { say("Slow", 50f, 70f); hurt() } else add(1, 50f, 70f); rest() } } }
+    override fun step(dt: Float) { punch -= dt; if (gap > 0) { gap -= dt; if (gap <= 0) { bat = ri(4); bad = chance(0.22f); t = 0f } } else { t += dt; if (t > (1.1f - score * 0.011f).coerceAtLeast(0.48f)) { if (!bad) { say("Slow", 50f, 70f); hurt() } else add(1, 50f, 70f); rest() } } }
     override fun paint(p: Pen) {
         p.rect(0f, 118f, 100f, 32f, 0xFF3A141C.toInt()); for (i in 0..2) p.line(0f, 18f + i * 8, 100f, 18f + i * 8, intArrayOf(RED, WHITE, BLUE)[i], 1.4f)
         p.rect(30f, 62f, 40f, 60f, TEAL, 10f); p.circle(50f, 46f, 13f, SKIN); p.rect(38f, 33f, 24f, 9f, INK, 4f); p.circle(45f, 47f, 1.6f, INK); p.circle(55f, 47f, 1.6f, INK); p.line(45f, 53f, 55f, 53f, INK, 1.2f)
-        for ((i, s) in spots.withIndex()) { val on = gap <= 0 && i == pad; val hitNow = punch > 0 && ps == i; p.circle(s.first, s.second, if (hitNow) 11f else 13f, if (!on) 0xFF7A3340.toInt() else if (bad) RED else YELLOW); p.ring(s.first, s.second, 8f, if (on) INK else 0x55FFFFFF, 1.4f); if (on && bad) { p.line(s.first - 4, s.second - 4, s.first + 4, s.second + 4, WHITE, 2f); p.line(s.first + 4, s.second - 4, s.first - 4, s.second + 4, WHITE, 2f) } }
+        for ((i, s) in spots.withIndex()) { val on = gap <= 0 && i == bat; val hitNow = punch > 0 && ps == i; p.circle(s.first, s.second, if (hitNow) 11f else 13f, if (!on) 0xFF7A3340.toInt() else if (bad) RED else YELLOW); p.ring(s.first, s.second, 8f, if (on) INK else 0x55FFFFFF, 1.4f); if (on && bad) { p.line(s.first - 4, s.second - 4, s.first + 4, s.second + 4, WHITE, 2f); p.line(s.first + 4, s.second - 4, s.first - 4, s.second + 4, WHITE, 2f) } }
         for (i in 0..1) { val go = punch > 0 && ps % 2 == i; val bx = 30f + i * 40; val s = if (go) spots[ps] else (bx to 136f); p.circle(s.first, s.second, 11f, RED); p.circle(s.first + (if (i == 0) 6 else -6), s.second - 3, 4.5f, 0xFFC93530.toInt()); p.rect(s.first - 7, s.second + 8, 14f, 6f, WHITE, 2f) }
     }
 }

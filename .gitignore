@@ -9,5 +9,7 @@ local.properties
 *.onnx
 *.part
 *.wav
+!voicebox/data/sounds/*.wav
+!android/assets/sounds/*.wav
 *.keystore
 *.jks

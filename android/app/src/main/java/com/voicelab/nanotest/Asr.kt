@@ -51,7 +51,7 @@ class Asr(open: (String, OrtSession.SessionOptions) -> OrtSession, private val v
 
         /** Lower-case words without tags or punctuation; number words become digits so "seven" and "7" agree. */
         fun words(s: String): List<String> {
-            val raw = s.lowercase().replace('’', '\'').replace(Regex("\\[[a-z ]+]"), " ").replace(Regex("\\([a-z ]+\\)"), " ")
+            val raw = s.lowercase().replace('’', '\'').replace(Regex("\\[[a-z ,'-]+]"), " ").replace(Regex("\\([a-z ]+\\)"), " ")
                 .replace(Regex("(?<=\\d),(?=\\d)"), "").replace(Regex("[^a-z0-9' ]"), " ").split(" ").filter { it.isNotEmpty() }
                 .flatMap { (SHORT[it] ?: it).split(" ") }.map { it.replace("'", "") }.filter { it.isNotEmpty() }
             val out = ArrayList<String>()

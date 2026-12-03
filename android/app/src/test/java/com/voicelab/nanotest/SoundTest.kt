@@ -37,12 +37,12 @@ class SoundTest {
     }
 
     @Test fun slidersMoveTheRightBand() {
-        fun gain(hz: Double, t: Tone) = rms(Sound.finish(tone(hz, 1.0), 24000, t, null)) / rms(Sound.finish(tone(1000.0, 1.0), 24000, t, null))
+        fun gain(hz: Double, t: Tone) = rms(Sound.finish(Raw(tone(hz, 1.0)), 24000, t, null)) / rms(Sound.finish(Raw(tone(1000.0, 1.0)), 24000, t, null))
         val flat = Tone(0, 0, 0, 0)
         // loudness is levelled afterwards, so compare one band against another inside a mix
         fun band(t: Tone, hz: Double): Double {
             val lo = tone(hz, 1.0); val mid = tone(1000.0, 1.0)
-            val y = Sound.finish(FloatArray(lo.size) { (lo[it] + mid[it]) / 2 }, 24000, t, null)
+            val y = Sound.finish(Raw(FloatArray(lo.size) { (lo[it] + mid[it]) / 2 }), 24000, t, null)
             fun level(f: Double): Double { var c = 0.0; var s = 0.0; for (i in y.indices) { c += y[i] * cos(2 * PI * f * i / 24000); s += y[i] * sin(2 * PI * f * i / 24000) }; return sqrt(c * c + s * s) }
             return level(hz) / level(1000.0)
         }
@@ -51,7 +51,7 @@ class SoundTest {
         assertTrue(band(flat.copy(bass = -100), 120.0) < 0.7 * band(flat, 120.0))
         assertTrue(band(flat.copy(bright = 100), 9000.0) > 1.6 * band(flat, 9000.0))
         assertTrue(band(flat.copy(clarity = 100), 3200.0) > 1.4 * band(flat, 3200.0))
-        assertTrue(Sound.finish(tone(300.0, 1.0), 24000, flat.copy(loudness = -10), null).all { abs(it) < 1f })
+        assertTrue(Sound.finish(Raw(tone(300.0, 1.0)), 24000, flat.copy(loudness = -10), null).all { abs(it) < 1f })
     }
 
     @Test fun halfFloats() {

@@ -295,21 +295,21 @@ class KnifeThrow : Game(0xFF26344A.toInt(), "Tap to throw. Do not hit another kn
 
 class MoonLander : Game(0xFF11121F.toInt(), "Hold a side to steer, hold the middle to slow down.") {
     init { ground = 0xFF8F93A6.toInt() }
-    private var l = Ob(50f, 12f); private var fuel = 100f; private var pad = 50f; private var width = 12f; private var level = 0; private var land = FloatArray(0); private var wait = 0f; private var fire = 0
+    private var l = Ob(50f, 12f); private var fuel = 100f; private var bat = 50f; private var width = 12f; private var level = 0; private var land = FloatArray(0); private var wait = 0f; private var fire = 0
     init { lives = 3; next() }
-    private fun next() { level++; width = (13f - level * 0.6f).coerceAtLeast(6.5f); pad = r(18f, 82f); l = Ob(r(20f, 80f), 10f, r(-8f, 8f), 4f); fuel = 100f; land = FloatArray(21) { if (abs(it * 5f - pad) < width + 4) 132f else r(112f, 134f) } }
+    private fun next() { level++; width = (13f - level * 0.6f).coerceAtLeast(6.5f); bat = r(18f, 82f); l = Ob(r(20f, 80f), 10f, r(-8f, 8f), 4f); fuel = 100f; land = FloatArray(21) { if (abs(it * 5f - bat) < width + 4) 132f else r(112f, 134f) } }
     private fun gy(x: Float): Float { val f = (x / 5).coerceIn(0f, 19.99f); val i = f.toInt(); return land[i] + (land[i + 1] - land[i]) * (f - i) }
     override fun step(dt: Float) {
         if (wait > 0) { wait -= dt; if (wait <= 0) next(); return }
         l.vy += 11f * dt; fire = 0
         if (held && fuel > 0) { fuel -= 11 * dt; if (px < 34) { l.vx -= 17 * dt; l.vy -= 7 * dt; fire = 1 } else if (px > 66) { l.vx += 17 * dt; l.vy -= 7 * dt; fire = 2 } else { l.vy -= 30 * dt; fire = 3 } }
         l.go(dt); l.x = l.x.coerceIn(4f, 96f); if (l.y < 4) { l.y = 4f; l.vy = max(0f, l.vy) }
-        if (l.y + 6 >= gy(l.x)) { if (abs(l.x - pad) < width && l.vy < 17 && abs(l.vx) < 11) { val n = 5 + (fuel / 10).toInt(); add(n, l.x, l.y - 12, YELLOW); say("Landed", 50f, 60f, GREEN); bump = true; wait = 1f } else { burst(l.x, l.y, ORANGE, 30, 60f); say(if (abs(l.x - pad) < width) "Too fast" else "Missed the pad", 50f, 60f, RED); hurt(); wait = 1f } ; l.vx = 0f; l.vy = 0f; l.y = gy(l.x) - 6 }
+        if (l.y + 6 >= gy(l.x)) { if (abs(l.x - bat) < width && l.vy < 17 && abs(l.vx) < 11) { val n = 5 + (fuel / 10).toInt(); add(n, l.x, l.y - 12, YELLOW); say("Landed", 50f, 60f, GREEN); bump = true; wait = 1f } else { burst(l.x, l.y, ORANGE, 30, 60f); say(if (abs(l.x - bat) < width) "Too fast" else "Missed the pad", 50f, 60f, RED); hurt(); wait = 1f } ; l.vx = 0f; l.vy = 0f; l.y = gy(l.x) - 6 }
     }
     override fun paint(p: Pen) {
         for (i in 0..36) p.circle((i * 61.7f) % 100, (i * 37.3f) % 120, 0.4f, 0xAAFFFFFF.toInt()); p.circle(78f, 30f, 8f, BLUE); p.circle(76f, 28f, 3f, GREEN)
         for (i in 0..19) p.poly(0xFF8F93A6.toInt(), i * 5f, land[i], i * 5f + 5.1f, land[i + 1], i * 5f + 5.1f, 150f, i * 5f, 150f)
-        p.rect(pad - width, 131f, width * 2, 2.6f, GREEN, 1f); p.line(pad - width, 131f, pad - width, 124f, WHITE, 0.6f); p.poly(RED, pad - width, 124f, pad - width + 5, 125.6f, pad - width, 127.4f)
+        p.rect(bat - width, 131f, width * 2, 2.6f, GREEN, 1f); p.line(bat - width, 131f, bat - width, 124f, WHITE, 0.6f); p.poly(RED, bat - width, 124f, bat - width + 5, 125.6f, bat - width, 127.4f)
         if (fire == 3) p.poly(ORANGE, l.x - 2, l.y + 4, l.x + 2, l.y + 4, l.x, l.y + 11 + sn(time * 40) * 2); if (fire == 1) p.poly(ORANGE, l.x + 5, l.y - 1, l.x + 5, l.y + 1.6f, l.x + 10, l.y); if (fire == 2) p.poly(ORANGE, l.x - 5, l.y - 1, l.x - 5, l.y + 1.6f, l.x - 10, l.y)
         p.line(l.x - 3, l.y + 2, l.x - 6, l.y + 6, GREY, 1f); p.line(l.x + 3, l.y + 2, l.x + 6, l.y + 6, GREY, 1f); p.rect(l.x - 4.5f, l.y - 4, 9f, 8f, WHITE, 2.5f); p.circle(l.x, l.y - 0.6f, 2f, BLUE)
         p.rect(6f, 6f, 30f, 3f, 0x33FFFFFF, 1.5f); p.rect(6f, 6f, 30f * max(0f, fuel) / 100, 3f, if (fuel < 25) RED else YELLOW, 1.5f); p.text("Speed ${max(0f, l.vy).toInt()}", 94f, 7.5f, 4.4f, if (l.vy < 17) GREEN else RED, 1)

@@ -22,7 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--file", help="read the text from a UTF-8 file instead")
     p.add_argument("-v", "--voice", default="aarav")
     p.add_argument("-o", "--out", default="voicebox.wav")
-    p.add_argument("--expression", default="", help="surprised, sarcastic, dramatic, laugh, chuckle, sigh, gasp …")
+    p.add_argument("--expression", default="", help="how the whole text is delivered; list: voicebox expressions")
     p.add_argument("--natural", action="store_true", help="talk like a person instead of reading (larger, slower engine)")
     p.add_argument("--calm", type=int, default=40, help="with --natural: 0 lively to 100 very calm")
     p.add_argument("--no-check", action="store_true", help="faster: do not listen back for wrong words")
@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(f"--{n}", type=t, default=d)
     p = sub.add_parser("voices", help="list voices")
     p.add_argument("--json", action="store_true")
+    sub.add_parser("expressions", help="list every tag that can be written in the text")
     p = sub.add_parser("clone", help="make a voice from a recording")
     p.add_argument("recording")
     p.add_argument("--name", required=True)
@@ -76,9 +77,14 @@ def run(a) -> int:
         print(out.resolve())
         if getattr(vb, "last_unsure", 0) and not a.no_check:
             print(f"note: {vb.last_unsure} part(s) may have a wrong word; names and unusual words can be misheard.", file=sys.stderr)
+        if vb.last_ignored:
+            print(f"note: not known here, left out: {' '.join(vb.last_ignored)}", file=sys.stderr)
     elif a.cmd == "voices":
         vs = VoiceBox.voices()
         print(json.dumps(vs, ensure_ascii=False, indent=1) if a.json else "\n".join(f"{v['id']:<12} {v['name']:<12} {v['about']}" for v in vs))
+    elif a.cmd == "expressions":
+        from .expressions import groups
+        print("\n".join(f"{g}: " + " ".join(f"[{n}]" for n in ns) for g, ns in groups().items()))
     elif a.cmd == "clone":
         if not a.i_have_permission:
             raise Problem("Only clone your own voice, or one you have clear permission to use. Add --i-have-permission to confirm.")

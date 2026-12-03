@@ -34,9 +34,9 @@ The last line printed on standard output is the full path of the WAV file. Progr
 
 Two ways to speak English: the standard engine reads clearly; **`--natural`** talks like a person, with real pauses, and is the better choice for voiceovers, stories and conversation. It downloads a further 473 MB once and takes longer. `--calm 0..100` (default 40) sets how slow and composed it is.
 
-Options for `say`: `--expression` (surprised, sarcastic, dramatic, laugh, chuckle, sigh, gasp), `--noise 0..100`, `--clarity 0..100`, `--bass -100..100`, `--bright -100..100`, `--speed 0.6..1.6`, `--loudness -28..-10`, `--no-check` (faster, less accurate).
+Options for `say`: `--expression` (how the whole text is delivered, such as `excited`), `--noise 0..100`, `--clarity 0..100`, `--bass -100..100`, `--bright -100..100`, `--speed 0.6..1.6`, `--loudness -28..-10`, `--no-check` (faster, less accurate).
 
-Sounds can be written inside English text: `[laugh] [chuckle] [sigh] [gasp] [cough] [clear throat] [sniff] [groan] [shush]`.
+Tags can be written inside English or Hindi text, with the tag itself in English: reactions `[laughs] [sighs] [gasps]`, sound effects `[doorbell] [rain]`, delivery `[whispers] [excited] [slowly]`, and `[short pause] [long pause]`. A delivery lasts until the next one, `[normal]` or a new line. `[very sad]` and `[slightly angry]` work. `voicebox expressions` lists them all; unknown tags are skipped.
 
 ## Rules
 

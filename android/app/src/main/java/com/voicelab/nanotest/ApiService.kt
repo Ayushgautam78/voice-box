@@ -126,6 +126,7 @@ class ApiService : Service() {
                 r.path == "/v1/voices" && r.method == "GET" -> json(c, 200, JSONObject().put("voices", JSONArray(store.voices().map {
                     JSONObject().put("id", it.id).put("name", it.name).put("about", it.about).put("language", if (it.hindi) "hi" else "en").put("built_in", it.builtIn).put("expression", it.expression)
                 })))
+                r.path == "/v1/expressions" && r.method == "GET" -> { Expressions.load(this); json(c, 200, JSONObject().put("expressions", JSONObject().apply { for ((g, l) in Expressions.groups) put(g, JSONArray(l.map { it.name })) }).put("names", JSONArray(Expressions.known()))) }
                 r.path == "/v1/models" && r.method == "GET" -> json(c, 200, JSONObject().put("object", "list").put("data", JSONArray().put(JSONObject().put("id", "voicebox").put("object", "model"))))
                 (r.path == "/v1/speech" || r.path == "/v1/audio/speech") && r.method == "POST" -> {
                     val w = enqueue(r, store, who)
@@ -165,8 +166,9 @@ class ApiService : Service() {
         j.optString("response_format", "wav").let { if (it != "wav") throw HttpError(400, "Only wav audio is available; send response_format wav") }
         val want = j.optString("voice", store.activeId)
         val v = store.voices().let { vs -> vs.firstOrNull { it.id == want } ?: vs.firstOrNull { it.name.equals(want, true) } } ?: throw HttpError(404, "No voice called \"$want\". See GET /v1/voices")
-        val expr = j.optString("expression", v.expression).trim().let { if (it.isEmpty() || it.startsWith("[")) it else "[$it]" }
-        if (expr.isNotEmpty() && expr !in Expressions.ALL) throw HttpError(400, "Unknown expression. Use one of ${Expressions.ALL}")
+        val expr = j.optString("expression", v.expression).trim()
+        Expressions.load(this)
+        if (expr.isNotEmpty() && Expressions.find(expr) == null) throw HttpError(400, "Unknown expression. See GET /v1/expressions")
         Engine.problem(v, text)?.let { throw HttpError(422, it) }
         val natural = when (val s = j.optString("style", if (store.natural) "natural" else "standard")) { "natural" -> true; "standard" -> false; else -> throw HttpError(400, "\"style\" must be natural or standard, not $s") }
         val calm = j.optDouble("calm", store.calm.toDouble()).let { if (it.isNaN() || it < 0 || it > 100) throw HttpError(400, "\"calm\" must be from 0 to 100"); it.toInt() }

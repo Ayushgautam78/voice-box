@@ -179,10 +179,13 @@ class Tone:
                 raise ValueError(f"{name} must be from {lo} to {hi}")
 
 
-def finish(x: np.ndarray, tone: Tone, denoiser: Denoiser | None) -> np.ndarray:
-    """Noise removal, tone, speed and loudness, in that order."""
+def finish(x: np.ndarray, tone: Tone, denoiser: Denoiser | None, keep=()) -> np.ndarray:
+    """Noise removal, tone, speed and loudness, in that order. keep: stretches (laughs, whispers) that are breath, not noise."""
     if denoiser:
-        x = denoiser(x, tone.noise / 100)
+        y = np.array(denoiser(x, tone.noise / 100), np.float32)
+        for a, b in keep:
+            y[a:b] = x[a:b][: len(y[a:b])]
+        x = y
     x = biquad(x, *_highpass(SR, 60.0, 1 / np.sqrt(2)))
     if tone.bass:
         x = biquad(x, *_shelf(SR, 180.0, tone.bass * 0.08, False))

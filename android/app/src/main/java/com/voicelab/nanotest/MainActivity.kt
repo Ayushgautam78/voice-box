@@ -261,9 +261,25 @@ class MainActivity : Activity() {
     }
 
     private class Tile(val id: String, val label: String, val icon: String, val color: Int)
-    private val tileIcons = mapOf("" to ("flat" to 0xFF8A8A8A), "[surprised]" to ("gasp" to 0xFFE99A00), "[sarcastic]" to ("smirk" to 0xFF5E60CE), "[dramatic]" to ("bolt" to 0xFFEF476F), "[laugh]" to ("face" to 0xFF1FA08F),
-        "[chuckle]" to ("face" to 0xFFF3722C), "[sigh]" to ("wave" to 0xFF4D96FF), "[gasp]" to ("gasp" to 0xFFD6409F))
-    private fun tile(id: String) = (tileIcons[id] ?: ("wave" to 0xFF43AA8B)).let { (i, c) -> Tile(id, if (id.isEmpty()) "None" else Expressions.label(id), i, c.toInt()) }
+    private val tileColors = intArrayOf(0xFF1FA08F.toInt(), 0xFFF3722C.toInt(), 0xFF4D96FF.toInt(), 0xFFD6409F.toInt(), 0xFF5E60CE.toInt(), 0xFFE99A00.toInt(), 0xFFEF476F.toInt(), 0xFF43AA8B.toInt())
+    private val groupIcons = mapOf("Emotions" to "face", "Delivery" to "bolt", "Reactions" to "gasp", "Sound effects" to "wave", "Pauses" to "flat")
+    private fun groupTiles(group: String) = Expressions.groups[group].orEmpty().mapIndexed { i, t -> Tile(t.name, Expressions.label(t.name), groupIcons[group] ?: "wave", tileColors[i % tileColors.size]) }
+    private val none = Tile("", "None", "flat", 0xFF8A8A8A.toInt())
+
+    /** A voice's or a text's expression: tabs of tiles, with None first. */
+    private fun expressionPicker(selected: () -> String, pick: (String) -> Unit): View {
+        val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun draw() {
+            holder.removeAllViews()
+            holder.addView(tabsRow(listOf("Emotions", "Delivery").map { it to it }, styleGroup) { styleGroup = it; draw() })
+            holder.addView(tiles(listOf(none) + groupTiles(styleGroup), selected().trim('[', ']')) { pick(it); draw() }, lp(10f))
+        }
+        draw()
+        return holder
+    }
+    private var styleGroup = "Emotions"
+    private var tagGroup = "Emotions"
+    private var wholeText = false
 
     private fun tiles(items: List<Tile>, selected: String?, pick: (String) -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -274,7 +290,7 @@ class MainActivity : Activity() {
                     orientation = LinearLayout.VERTICAL; setPadding(dp(13f), dp(13f), dp(6f), dp(12f)); isFocusable = true; contentDescription = t.label; isSelected = t.id == selected
                     background = Ui.box(context, if (t.id == selected) Ui.WHITE else 0x99FFFFFF.toInt(), if (t.id == selected) Ui.BLACK else 0x14000000, 20f)
                     addView(Icon(context, t.icon, t.color), LinearLayout.LayoutParams(dp(25f), dp(25f)))
-                    addView(Ui.text(context, t.label, 14.5f, Ui.BLACK, true).apply { maxLines = 1 }, lp(12f))
+                    addView(Ui.text(context, t.label, 14.5f, Ui.BLACK, true).apply { maxLines = 2 }, lp(12f))
                     Ui.press(this); setOnClickListener { buzz(it); pick(t.id) }
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (j > 0) leftMargin = dp(9f) })
             }
@@ -334,6 +350,28 @@ class MainActivity : Activity() {
         if (!Ease.on || i > 9) return
         v.translationY = dp(18f).toFloat(); v.alpha = 0.2f
         v.animate().translationY(0f).alpha(1f).setStartDelay(28L * i).setDuration(340).setInterpolator(Ease.out).start()
+    }
+
+    /** Every [tag] lights up in the colour of its tile; a tag that means nothing here is grey and struck through. */
+    private fun glow(e: EditText) {
+        val s = e.text
+        val old = s.getSpans(0, s.length, TagGlow::class.java)
+        val now = Expressions.TAG.findAll(s).map { m ->
+            val t = Expressions.find(m.groupValues[1])?.first()
+            val at = t?.let { Expressions.groups[it.group]?.indexOfFirst { x -> x.name == it.name } } ?: -1
+            Triple(m.range.first, m.range.last + 1, when { t == null -> Ui.GREY; at < 0 -> none.color; else -> tileColors[at % tileColors.size] } to (t != null))
+        }.toList()
+        for (o in old) if (now.none { it.first == s.getSpanStart(o) && it.second == s.getSpanEnd(o) && it.third.first == o.color }) s.removeSpan(o)
+        for ((a, b, c) in now) {
+            if (s.getSpans(a, b, TagGlow::class.java).any { s.getSpanStart(it) == a && s.getSpanEnd(it) == b }) continue
+            val g = TagGlow(c.first, c.second, dp(9f).toFloat())
+            s.setSpan(g, a, b, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (c.second && Ease.on && old.isNotEmpty() || c.second && Ease.on && e.isFocused) android.animation.ValueAnimator.ofFloat(0.2f, 2.4f, 1f).apply {
+                duration = 520; interpolator = Ease.out
+                addUpdateListener { g.strength = it.animatedValue as Float; e.invalidate() }
+                start()
+            }
+        }
     }
 
     private fun watch(e: EditText, f: (String) -> Unit) = e.addTextChangedListener(object : TextWatcher {
@@ -475,13 +513,15 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(carousel(v), LinearLayout.LayoutParams(MATCH_PARENT, sysTop + dp(290f)))
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22f), dp(14f), dp(22f), sysBottom + dp(96f)) }
-        val input = Ui.field(this, if (v.hindi) "यहाँ हिन्दी में लिखें…" else "Write what ${v.name} should say…", draft, 5).apply { textSize = 20f; background = null; setPadding(0, 0, 0, dp(8f)); onFocusChangeListener = null
+        val input = Ui.field(this, if (v.hindi) "यहाँ हिन्दी में लिखें…" else "Write what ${v.name} should say…", draft, 5).apply { textSize = 20f; background = null; setPadding(dp(12f), dp(8f), dp(12f), dp(8f)); onFocusChangeListener = null
             if (Build.VERSION.SDK_INT >= 29) textCursorDrawable = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.ACCENT); setSize(dp(2.5f), dp(24f)) } }
         val count = Ui.text(this, "", 13.5f)
-        fun tell() { val n = draft.trim().split(Regex("\\s+")).count { it.isNotEmpty() }; count.text = "$n ${if (n == 1) "word" else "words"} · ${(n / 2.4).toInt()} s" }
-        watch(input) { draft = it; tell() }
+        fun tell() { val n = draft.replace(Expressions.TAG, " ").trim().split(Regex("\\s+")).count { it.isNotEmpty() }; count.text = "$n ${if (n == 1) "word" else "words"} · ${(n / 2.4).toInt()} s" }
+        Expressions.load(this)
+        glow(input)
+        watch(input) { draft = it; tell(); glow(input) }
         tell()
-        body.addView(input)
+        body.addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { leftMargin = -dp(12f); rightMargin = -dp(12f); topMargin = -dp(8f) }) // room for the glow
         body.addView(View(this).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1f)))
         body.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -491,7 +531,7 @@ class MainActivity : Activity() {
                 if (c.isNullOrEmpty()) toast("Nothing to paste") else input.text.insert(input.selectionStart.coerceAtLeast(0), c)
             }
             add("close", "Clear the text") { input.setText("") }
-            if (!v.hindi) add("face", "Delivery, expression and sounds") { deliverySheet(v) { tag -> input.text.insert(input.selectionStart.coerceAtLeast(0), " $tag ") } }
+            add("face", "Delivery, expression and sounds") { deliverySheet(v) { tag -> input.text.insert(input.selectionStart.coerceAtLeast(0), " $tag ") } }
             take?.let { add("wave", "Last recording") { atPlayer = true; go(0, false) } }
             addView(count, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); count.gravity = Gravity.END
         }, lp(4f))
@@ -510,16 +550,22 @@ class MainActivity : Activity() {
     }
 
     private fun deliverySheet(v: Voice, insert: (String) -> Unit): Unit = sheet("Delivery") { col ->
-        val talk = store.natural && store.canTalk(v)
-        col.addView(delivery(v) { go(0, false); deliverySheet(v, insert) }, lp(10f))
+        Expressions.load(this)
+        val talk = !v.hindi && store.natural && store.canTalk(v)
+        if (!v.hindi) col.addView(delivery(v) { go(0, false); deliverySheet(v, insert) }, lp(10f))
         if (talk) col.addView(slider("Calmness", 0, 100, 10, store.calm, { if (it < 30) "Lively" else if (it < 70) "Relaxed" else "Very calm" }) { store.calm = it }, lp(18f))
-        col.addView(head("Expression"), lp(18f))
-        val holder = FrameLayout(this)
-        fun draw() { holder.removeAllViews(); holder.addView(tiles((listOf("") + Expressions.DEFAULTS).map { tile(it) }, expression ?: v.expression) { expression = it; draw() }) }
+        val holder = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun draw() {
+            holder.removeAllViews()
+            holder.addView(segment(listOf("0" to "At the cursor", "1" to "Whole text"), if (wholeText) "1" else "0") { wholeText = it == "1"; draw() })
+            if (wholeText) holder.addView(expressionPicker({ expression ?: v.expression }) { expression = it }, lp(12f))
+            else {
+                holder.addView(tabsRow(Expressions.groups.keys.map { it to it }, tagGroup) { tagGroup = it; draw() }, lp(12f))
+                holder.addView(tiles((if (tagGroup == "Emotions" || tagGroup == "Delivery") listOf(Tile("normal", "Normal", "flat", none.color)) else emptyList()) + groupTiles(tagGroup), null) { insert("[$it]"); closeSheet() }, lp(10f))
+            }
+        }
         draw()
-        col.addView(holder, lp(10f))
-        col.addView(head("Add a sound"), lp(18f))
-        col.addView(tiles(Expressions.SOUNDS.map { tile(it) }, null) { insert(it); closeSheet() }, lp(10f))
+        col.addView(holder, lp(18f))
     }
 
     /** The chosen voice in the middle, its neighbours at the edges: swipe to change, tap to see everyone. */
@@ -727,7 +773,7 @@ class MainActivity : Activity() {
                 val t = store.addTake(wav, raw, v.name, text)
                 ui.post {
                     take = t; atPlayer = true
-                    takeNote = if (j.unsure == 0) "" else "${j.unsure} part(s) may have a wrong word."
+                    takeNote = listOfNotNull("${j.unsure} part(s) may have a wrong word.".takeIf { j.unsure > 0 }, "Not known here, left out: ${j.ignored.joinToString(" ")}".takeIf { j.ignored.isNotEmpty() }).joinToString(" ")
                     if (store.autoplay && !isFinishing) playToggle(t)
                 }
             } catch (e: Throwable) { fail("Could not make the speech", e) }
@@ -935,13 +981,9 @@ class MainActivity : Activity() {
         p.col.addView(symbols, lp(8f))
         p.col.addView(head("Name"), lp(20f)); p.col.addView(name, lp(8f))
         p.col.addView(head("Description"), lp(18f)); p.col.addView(about, lp(8f))
-        if (!v.hindi) {
-            p.col.addView(head("Default expression"), lp(18f))
-            val moods = FrameLayout(this)
-            fun moodRow() { moods.removeAllViews(); moods.addView(tiles((listOf("") + Expressions.DEFAULTS).map { tile(it) }, expr) { expr = it; moodRow() }) }
-            moodRow()
-            p.col.addView(moods, lp(8f))
-        }
+        Expressions.load(this)
+        p.col.addView(head("Default expression"), lp(18f))
+        p.col.addView(expressionPicker({ expr }) { expr = it }, lp(8f))
         p.col.addView(Ui.primary(this, "Save").apply { setOnClickListener {
             val n = name.text.toString().trim().take(40)
             if (n.isEmpty()) return@setOnClickListener toast("Give the voice a name")

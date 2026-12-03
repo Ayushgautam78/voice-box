@@ -7,21 +7,19 @@ import re
 import struct
 import threading
 import time
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from . import audio, packs
+from . import audio, expressions, packs
 from .audio import SR, Tone
+from .expressions import TAG, Style
 from .hindi import ids as hindi_ids, phonemes
+from .shape import pitch, shape
 from .words import errors, words
 
 START, STOP, N_SPEECH, SIL, UP = 6561, 6562, 6561, 4299, 480
 MAX_PAUSE = 12  # silent tokens in a row (about half a second); unlimited, the model can stall in a pause
-TAG = re.compile(r"\[[a-z ]+]")
-SOUNDS = ["[laugh]", "[chuckle]", "[sigh]", "[gasp]", "[cough]", "[clear throat]", "[sniff]", "[groan]", "[shush]"]
-MOODS = ["[surprised]", "[sarcastic]", "[dramatic]"]
 PUNC = [("…", ", "), (":", ","), ("—", "-"), ("–", "-"), (" ,", ","), ("“", '"'), ("”", '"'), ("‘", "'"), ("’", "'")]
 
 
@@ -68,7 +66,7 @@ def chunks(text: str, limit: int = 160) -> list[str]:
             pieces.append(s)
     out: list[str] = []
     for p in pieces:
-        if out and (re.fullmatch(r"(\[[a-z ]+]\s*)+", p) or len(out[-1]) + 1 + len(p) <= limit):
+        if out and len(out[-1]) + 1 + len(p) <= limit:
             out[-1] += " " + p
         else:
             out.append(p)
@@ -221,7 +219,7 @@ class VoiceBox:
                 return f"{v['name']} reads Hindi script only. Write English words in Hindi letters too."
         elif hi:
             return f"{v['name']} reads English. For हिन्दी, choose a Hindi voice."
-        elif not words(text):
+        elif not words(TAG.sub(" ", text)):
             return "There are no words to say."
         return None
 
@@ -290,24 +288,96 @@ class VoiceBox:
         v = self.find(voice)
         if why := self.problem(v, text):
             raise Problem(why)
-        if expression and not expression.startswith("["):
-            expression = f"[{expression}]"
-        if expression and expression not in SOUNDS + MOODS:
-            raise Problem(f"Unknown expression. Use one of: {', '.join(t.strip('[]') for t in SOUNDS + MOODS)}")
+        base = Style()
+        if expression:
+            got = expressions.find(expression)
+            if got is None:
+                raise Problem(f'Unknown expression "{expression}". See: voicebox expressions')
+            for kind, n, x in got:
+                if kind == "style":
+                    base = base.plus(x)
+                else:  # a sound or pause opens the speech
+                    text = f"[{n}] {text}"
         tone = tone or Tone()
         with self._lock:
             progress(1, "Getting ready")
             natural = natural and not v.get("hindi")
-            parts = chunks(TAG.sub(" ", text)) if v.get("hindi") else chunks(text, Natural.CHUNK) if natural else chunks(text)
-            wavs = self._hindi(v, parts, progress) if v.get("hindi") else self._english(v, parts, expression, check, progress, natural)
-            gaps = [Natural.pause(c, calm) if natural and pause_ms is None else (180 if pause_ms is None else pause_ms) / 1000 for c in parts]
-            raw = np.concatenate([a for w, g in zip(wavs, gaps) for a in (w, np.zeros(int(SR * g), np.float32))][:-1])
-            if natural:
-                tone = replace(tone, speed=max(0.6, tone.speed * Natural.speed(calm)))
+            segs, self.last_ignored = expressions.segments(text, base)
+            parts, where = [], []  # every chunk of words, and the segment it belongs to
+            for i, (kind, x) in enumerate(segs):
+                if kind == "say":
+                    c = chunks(x[0], Natural.CHUNK if natural else 160)
+                    parts += [f"[{x[1].tag}] {p}" if x[1].tag and not v.get("hindi") else p for p in c]
+                    where += [i] * len(c)
+            wavs = self._hindi(v, parts, progress) if v.get("hindi") else self._english(v, parts, check, progress, natural)
+            raw, keep = self._assemble(v, segs, parts, where, wavs, pause_ms, natural, calm, progress)
             progress(92, "Removing noise")
-            out = audio.finish(raw, tone, self.denoiser if tone.noise else None)
+            out = audio.finish(raw, tone, self.denoiser if tone.noise else None, keep)
             progress(100, "Done")
             return out
+
+    def _sound(self, v, name, high, hz=0.0):
+        """A human sound in the voice itself where it survives the change of voice, else the recording."""
+        d = packs.DATA / "sounds"
+        if "sounds" not in self._s:
+            import soundfile as sf
+            self._s["sounds"] = {f.stem: sf.read(str(f), dtype="float32")[0] for f in d.glob("*.wav")}
+            self._s["sound_how"] = {n: (t.split(), [float(z) for z in how.split()]) for n, t, how in (l.split("\t") for l in (d / "tokens.tsv").read_text().splitlines())}
+        tokens, how = self._s["sound_how"].get(name, ([], []))
+        if tokens and not v.get("hindi"):
+            return shape(self._render([int(t) for t in tokens], self._profile(v, False), np.random.default_rng(3)), how[0], how[1])
+        file = f"{name}_f" if high and f"{name}_f" in self._s["sounds"] else name
+        x = self._s["sounds"][file]
+        tokens, how = self._s["sound_how"].get(file, ([], []))
+        if how and not tokens and hz:  # a recording with a pitch moves to this voice's pitch
+            x = shape(x, 1.0, float(np.clip(12 * np.log2(hz / how[0]) + 4, -7, 7)))
+        return x
+
+    def _assemble(self, v, segs, parts, where, wavs, pause_ms, natural, calm, progress):
+        """Every piece delivered in its style, joined with the pauses and sounds; and the stretches noise removal must not touch."""
+        loud = expressions.level(np.concatenate(wavs))
+        T = pitch(wavs[0])
+        hz = SR / float(np.median(T[T > 0])) if T.any() else 0.0
+        high = hz > 165  # a woman's recordings for a woman's voice
+        track, keep, at, last = [], [], 0, None
+
+        def add(x, safe=False):
+            nonlocal at
+            if safe:
+                keep.append((at, at + len(x)))
+            track.append(x)
+            at += len(x)
+
+        for i, (kind, x) in enumerate(segs):
+            if kind == "pause":
+                add(np.zeros(int(SR * x), np.float32))
+            elif kind == "sound":
+                progress(90, "Adding sounds")
+                if last in ("say", "sound"):
+                    add(np.zeros(SR * 12 // 100, np.float32))
+                y = expressions.fit(expressions.trim(self._sound(v, x[0], high, hz)), loud, x[1]).copy()
+                n = min(len(y) // 4, SR // 50)
+                y[:n] *= np.linspace(0, 1, n)
+                y[len(y) - n:] *= np.linspace(1, 0, n)
+                add(y, True)
+            else:
+                if last in ("say", "sound"):
+                    add(np.zeros(SR * 15 // 100, np.float32))
+                style = x[1].plus(Style(speed=Natural.speed(calm))) if natural else x[1]
+                mine = [k for k, w in enumerate(where) if w == i]
+                for k in mine:
+                    add(style.apply(wavs[k]), style.breath >= 0.3)
+                    if k != mine[-1]:
+                        gap = Natural.pause(parts[k], calm) if natural and pause_ms is None else (180 if pause_ms is None else pause_ms) / 1000
+                        add(np.zeros(int(SR * gap / min(1.0, style.speed)), np.float32))
+            last = kind
+        return np.concatenate(track), keep
+
+    def _profile(self, v, natural):
+        key = (v["id"], natural)
+        if key not in self._profiles:
+            self._profiles[key] = self._voice_bin(v, natural)
+        return self._profiles[key]
 
     def _hindi(self, v, parts, progress):
         d = packs.ensure("hindi", self.quiet)
@@ -324,19 +394,15 @@ class VoiceBox:
             out.append(self._run("kokoro.onnx", "hindi", input_ids=np.array([x], np.int64), style=style[min(len(x) - 2, len(style) - 1)], speed=np.ones(1, np.float32))[0].ravel())
         return out
 
-    def _english(self, v, parts, expression, check, progress, natural=False):
-        key = (v["id"], natural)
-        if key not in self._profiles:
-            self._profiles[key] = self._voice_bin(v, natural)
-        p = self._profiles[key]
-        lines = [f"{expression} {c}" if expression and not c.startswith("[") and (i == 0 or expression in MOODS) else c for i, c in enumerate(parts)]
+    def _english(self, v, parts, check, progress, natural=False):
+        p = self._profile(v, natural)
         best, errs = [None] * len(parts), [10 ** 9] * len(parts)
         for rnd in range(3):
             todo = [i for i, e in enumerate(errs) if e]
             for k, i in enumerate(todo):
                 base = 3 + (75 + 5 * rnd if rnd else 0) + (75 if rnd == 0 else 4) * k / len(todo)
                 span = (75 if rnd == 0 else 4) / len(todo)
-                ids = self.tok.encode(punc_norm(lines[i])).ids
+                ids = self.tok.encode(punc_norm(parts[i])).ids
                 rng = np.random.default_rng([7, i, rnd])
                 sp, ended = self._tokens(ids, p["cond"], rng, (Natural.TEMPERATURE if natural else 0.75 + 0.05 * rnd), lambda f: progress(base + span * 0.6 * min(f, 1), "Reading your words"), natural)
                 sp = [t for t in sp if t < N_SPEECH]
@@ -345,7 +411,7 @@ class VoiceBox:
                 short = not ended or len(sp) < 3.5 * len(ids)
                 if check:
                     progress(base + span * 0.85, "Listening for mistakes")
-                    e = errors(lines[i], self.transcribe(w))
+                    e = errors(parts[i], self.transcribe(w))
                 else:
                     e = 1 if short else 0
                 if e < errs[i]:

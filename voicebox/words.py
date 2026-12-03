@@ -10,7 +10,7 @@ _NOISE = re.compile(r"(ha)+h?|he(he)+|oh|ooh|ah|aah|hm+|huh|ugh|sh+|ahem")
 
 def words(s: str) -> list[str]:
     """Lower-case words without tags or punctuation; numbers become digits and sound-alikes become equal."""
-    s = re.sub(r"\[[a-z ]+]|\([a-z ]+\)", " ", s.lower().replace("’", "'"))
+    s = re.sub(r"\[[a-z ,'-]+]|\([a-z ]+\)", " ", s.lower().replace("’", "'"))
     s = re.sub(r"[^a-z0-9' ]", " ", re.sub(r"(?<=\d),(?=\d)", "", s))
     out: list[str] = []
     for w in (x.replace("'", "") for t in s.split() for x in _SHORT.get(t, t).split()):

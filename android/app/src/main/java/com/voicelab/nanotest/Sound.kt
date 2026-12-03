@@ -169,8 +169,10 @@ object Sound {
     }
 
     /** Noise removal, tone, speed and loudness, in that order. */
-    fun finish(raw: FloatArray, sr: Int, t: Tone, denoiser: Denoiser?, tell: (Float) -> Unit = {}): FloatArray {
+    fun finish(speech: Raw, sr: Int, t: Tone, denoiser: Denoiser?, tell: (Float) -> Unit = {}): FloatArray {
+        val raw = speech.pcm
         var x = denoiser?.clean(raw, t.noise / 100f, tell)?.let { if (it === raw) raw.clone() else it } ?: raw.clone()
+        for (r in speech.keep) for (i in r) if (i < x.size) x[i] = raw[i] // breath is not noise
         highpass(x, sr, 60.0)
         shelf(x, sr, 180.0, t.bass * 0.08, false)
         peak(x, sr, 3200.0, t.clarity * 0.06, 0.9)
